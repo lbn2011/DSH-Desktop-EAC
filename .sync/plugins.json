@@ -1,0 +1,623 @@
+{
+  "schemaVersion": 1,
+  "generatedRegistry": "dsh-desktop/lib/desktop/plugin-sync-registry.ts",
+  "plugins": [
+    {
+      "id": "client-file-changes",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-client-file-changes",
+      "packageName": "@deepseek-ai/dsh-client-file-changes",
+      "class": "internal",
+      "source": {
+        "kind": "internal",
+        "name": "@deepseek-ai/dsh-client-file-changes",
+        "reason": "maintained in this repository; no external source is declared"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.1.0"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "compact",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-compact",
+      "packageName": "dsh-compact",
+      "class": "manual",
+      "source": {
+        "kind": "unknown",
+        "reason": "package.json does not declare a source repository; do not infer one from the directory name"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "1.0.0"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "eac-core-bridge",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-eac-core-bridge",
+      "packageName": "dsh-eac-core-bridge",
+      "class": "manual",
+      "source": {
+        "kind": "unknown",
+        "reason": "package.json does not declare a source repository; do not infer one from the directory name"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "1.0.0"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "eac-locale-compat",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-eac-locale-compat",
+      "packageName": "dsh-eac-locale-compat",
+      "class": "manual",
+      "source": {
+        "kind": "unknown",
+        "reason": "package.json does not declare a source repository; do not infer one from the directory name"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "1.0.0"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "easy-setup",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-easy-setup",
+      "packageName": "@deepseek-ai/dsh-easy-setup",
+      "class": "internal",
+      "source": {
+        "kind": "internal",
+        "name": "@deepseek-ai/dsh-easy-setup",
+        "reason": "maintained in this repository; no external source is declared"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.1.0"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "file-changes",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-file-changes",
+      "packageName": "@deepseek-ai/dsh-file-changes",
+      "class": "internal",
+      "source": {
+        "kind": "internal",
+        "name": "@deepseek-ai/dsh-file-changes",
+        "reason": "maintained in this repository; no external source is declared"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.1.0"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "plugin-shield",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-plugin-shield",
+      "packageName": "dsh-plugin-shield",
+      "class": "manual",
+      "source": {
+        "kind": "unknown",
+        "reason": "package.json does not declare a source repository; do not infer one from the directory name"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.1.2"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "settings-scroll-fix",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-settings-scroll-fix",
+      "packageName": "dsh-settings-scroll-fix",
+      "class": "internal",
+      "source": {
+        "kind": "internal",
+        "name": "dsh-settings-scroll-fix",
+        "reason": "maintained in this repository; no external source is declared"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "2.0.3"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "unified-market",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-unified-market",
+      "packageName": "dsh-unified-market",
+      "class": "follow-upstream",
+      "source": {
+        "kind": "npm",
+        "name": "dsh-unified-market",
+        "repository": "git+https://github.com/jing-hy/dsh-unified-market.git"
+      },
+      "request": {
+        "mode": "latest",
+        "range": "*",
+        "releaseAgeHours": 24
+      },
+      "sync": {
+        "mode": "mirror",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": true,
+        "defaultAction": "prompt",
+        "source": {
+          "kind": "npm",
+          "name": "dsh-unified-market"
+        }
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/host.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "viewport-lock",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-viewport-lock",
+      "packageName": "dsh-viewport-lock",
+      "class": "internal",
+      "source": {
+        "kind": "internal",
+        "name": "dsh-viewport-lock",
+        "reason": "maintained in this repository; no external source is declared"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "1.0.1"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "dsh-boot-animation",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-boot-animation",
+      "packageName": "dsh-boot-animation",
+      "class": "follow-upstream",
+      "source": {
+        "kind": "github",
+        "name": "NativeDog1/dsh-boot-animation",
+        "repository": "https://github.com/NativeDog1/dsh-boot-animation"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.4.2"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "BSD-3-Clause",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "dsh-wechat-plugin",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-wechat",
+      "packageName": "dsh-wechat-plugin",
+      "class": "follow-upstream",
+      "source": {
+        "kind": "github",
+        "name": "xcisxc29/dsh-wechat",
+        "repository": "https://github.com/xcisxc29/dsh-wechat"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.36.6"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/host.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "ds-harness-remote",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/ds-harness-remote",
+      "packageName": "ds-harness-remote",
+      "class": "follow-upstream",
+      "source": {
+        "kind": "github",
+        "name": "liguobao/ds-harness-remote",
+        "repository": "https://github.com/liguobao/ds-harness-remote"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.5.2"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "wallpaper-engine",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-plugin-wallpaper-engine",
+      "packageName": "dsh-plugin-wallpaper-engine",
+      "class": "follow-upstream",
+      "source": {
+        "kind": "github",
+        "name": "elysia395/dsh-wallpaper-engine",
+        "repository": "https://github.com/elysia395/dsh-wallpaper-engine"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.6.7"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "ui-skin-deep-whale-manager",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-client-ui-skin-deep-whale-manager",
+      "packageName": "@smalltailqwq/dsh-client-ui-skin-deep-whale-manager",
+      "class": "follow-upstream",
+      "source": {
+        "kind": "github",
+        "name": "Small-tailqwq/dsh-deep-whale",
+        "repository": "https://github.com/Small-tailqwq/dsh-deep-whale"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "0.1.6"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "external-links",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-external-links",
+      "packageName": "dsh-external-links",
+      "class": "internal",
+      "source": {
+        "kind": "internal",
+        "name": "dsh-external-links",
+        "reason": "maintained in this repository; no external source is declared"
+      },
+      "request": {
+        "mode": "exact",
+        "version": "1.0.0"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "lib/index.js",
+          "lib/client.js"
+        ],
+        "commands": [
+          "node tests/smoke.mjs"
+        ]
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    },
+    {
+      "id": "our-free-model",
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins/dsh-our-free-model",
+      "packageName": "dsh-our-free-model",
+      "class": "manual",
+      "source": {
+        "kind": "unknown",
+        "reason": "package.json does not declare a source repository; upstream is Ebony-Vinyl/dsh-our-free-model (private ESM package, no npm release). Do not infer a source from the directory name."
+      },
+      "request": {
+        "mode": "exact",
+        "version": "2.5.2"
+      },
+      "sync": {
+        "mode": "manual",
+        "patches": [],
+        "preservePaths": []
+      },
+      "runtimeUpdate": {
+        "allowed": false,
+        "defaultAction": "prompt"
+      },
+      "validation": {
+        "entrypoints": [
+          "index.js"
+        ],
+        "commands": []
+      },
+      "license": {
+        "expected": "MIT",
+        "reviewOnChange": true
+      },
+      "owner": "desktop-plugins"
+    }
+  ],
+  "skins": [],
+  "sdkPlugins": []
+}

@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "manifest": ".sync/plugins.json",
+  "schema": ".sync/plugins.schema.json",
+  "pluginDistribution": {
+    "enabled": true,
+    "manifest": ".sync/plugin-distribution.json",
+    "schema": ".sync/plugin-distribution.schema.json",
+    "inventoryHistory": ".sync/plugin-inventory-history.json",
+    "sources": "dsh-desktop/assets/SOURCES.json",
+    "recommendedPack": ".sync/packs/desktop-recommended.pack.json",
+    "packSchema": "docs/schemas/feature-pack-pack.json",
+    "expectedCounts": {
+      "builtin": 17,
+      "recommended": 15,
+      "external": 20
+    }
+  },
+  "inventoryRoots": [
+    {
+      "kind": "plugin",
+      "path": "dsh-desktop/assets/plugins",
+      "manifestKey": "plugins"
+    }
+  ],
+  "allowedClasses": [
+    "follow-upstream",
+    "patched",
+    "internal",
+    "manual",
+    "resource",
+    "isolated-sdk"
+  ],
+  "allowedSyncModes": [
+    "mirror",
+    "patch-rebase",
+    "metadata-only",
+    "manual"
+  ],
+  "allowedSourceKinds": [
+    "npm",
+    "github",
+    "internal",
+    "unknown"
+  ],
+  "owners": {
+    "desktop-plugins": [
+      "dsh-desktop/assets/plugins/"
+    ]
+  },
+  "runtimeUpdates": {
+    "defaultAllowed": false,
+    "requiresExplicitSource": true,
+    "legacySourceCount": 1,
+    "sourceMapMustBeOneToOne": true
+  },
+  "forbiddenTrackedNames": [
+    "node_modules",
+    "vendor",
+    "cache"
+  ],
+  "sourcePolicy": {
+    "unknownRequiresReason": true,
+    "unknownMustNotContainRepository": true,
+    "directoryNameIsNotSourceEvidence": true
+  }
+}

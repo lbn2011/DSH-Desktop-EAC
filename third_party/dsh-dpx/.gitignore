@@ -1,0 +1,26 @@
+node_modules/
+dist/
+coverage/
+.nyc_output/
+*.log
+.env
+.DS_Store
+
+# local branch folders
+dev-*
+exp-*
+fix-*
+pr-*
+release-*
+backup
+
+# The sandbox folder holds scratch clones, i.e. directories. This repository
+# keeps its own unit tests in the same folder as `test/*.test.js` (see the
+# `test` script in package.json), so only subdirectories may be ignored.
+test/*/
+
+.workspace/
+
+# Local convenience launcher for this checkout (double-click to start an agent
+# here). It belongs to the machine, not to the project.
+/run-pi-here.bat

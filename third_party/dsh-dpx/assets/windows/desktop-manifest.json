@@ -1,0 +1,12 @@
+{
+    "schemaVersion":  1,
+    "kind":  "DPXDesktopRelease",
+    "channel":  "desktop",
+    "version":  "0.3.2",
+    "tag":  "desktop-v0.3.2",
+    "platform":  "win32-x64",
+    "assetName":  "DSH DeepSeek Harness Desktop.exe",
+    "sha256":  "b51ddc574e71c0863dcdfd0f3dab7e8bb667b0321acfa7cef8dbccc4bc5dc1d5",
+    "size":  4698112,
+    "builtAt":  "2026-09-21T13:50:33Z"
+}

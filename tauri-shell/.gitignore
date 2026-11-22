@@ -1,0 +1,6 @@
+/target
+sidecar/server.js
+sidecar/bridge.js
+staged-resources/
+sidecar/ping.js
+sidecar/capability-stubs.js
