@@ -46,6 +46,17 @@ export const DESKTOP_PROFILE_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/d
 export interface ProfileCtx {
   log(tag: string, msg: string): void;
   getDshHome(): string | null;
+  /**
+   * 入口可覆盖 profile 名（t65）：原生 Qt 入口不挂 Web 运行时，因此用独立
+   * profile；WebUI 回退仍走默认 `web-desktop`。
+   */
+  profileName?(): string;
+  /** 入口可覆盖新 profile 的 bundle 清单（默认 DESKTOP_PROFILE_BUNDLES）。 */
+  bundles?(): string[];
+}
+
+function profileBundles(): string[] {
+  return ctx?.bundles ? ctx.bundles() : DESKTOP_PROFILE_BUNDLES;
 }
 
 let ctx!: ProfileCtx;
@@ -58,6 +69,7 @@ const profileCache: { at: number; mtimeMs: number | null; value: string } = {
   at: 0, mtimeMs: null, value: DESKTOP_PROFILE,
 };
 export function desktopProfile(): string {
+  if (ctx?.profileName) return ctx.profileName();
   try {
     const file = path.join(updCtx().userDataDir, 'settings.json');
     let mtimeMs: number | null = null;
@@ -110,7 +122,7 @@ export function ensureDesktopProfileInit() {
         name: 'dsh-profile-' + desktopProfile(),
         private: true,
         dependencies: {},
-        dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES] } },
+        dsh: { profile: { bundles: [...profileBundles()] } },
       }, null, 2) + '\n');
       ctx.log('boot', '已初始化桌面专属 profile: ' + dir);
     }

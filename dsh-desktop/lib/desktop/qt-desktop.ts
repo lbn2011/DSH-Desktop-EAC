@@ -286,12 +286,14 @@ export function diagnoseQtArtifacts(opts: QtDiagnoseOptions = {}): QtArtifactDia
   if (problems.length > 0) {
     // 插件包缺失单独编码：它决定「能不能装配入口」，与「缓存里有没有二进制」
     // 是两件事，前端提示与补救动作也不同。
-    const pluginProblem = problems.some((p) => p.id.includes('plugin'));
+    // 分类以「缺的是哪一类」为准：app/addon 缺 → artifact-missing（连宿主二进制
+    // 都没有）；只有插件包缺 → plugin-missing（二进制在、可装配的插件包没产出）。
+    const binaryMissing = problems.some((p) => !p.id.includes('plugin'));
     return {
       ok: false,
       platform,
       cacheDir,
-      code: corrupt ? 'artifact-corrupt' : pluginProblem ? 'plugin-missing' : 'artifact-missing',
+      code: corrupt ? 'artifact-corrupt' : binaryMissing ? 'artifact-missing' : 'plugin-missing',
       reason: `${problems.length} 件 Qt 产物不可用：${problems.map((p) => `${p.id}(${p.reason})`).join(', ')}`,
       remedy,
       problems,
@@ -442,8 +444,21 @@ export function ensureQtDesktopPatch(opts: { profileDir: string; entry: string }
   if (/(^|\n)\s*-?\s*id:\s*['"]?dsh-qt-app['"]?\s*(\n|$)/.test(current)) {
     return { changed: false, reason: 'foreign-entry', file };
   }
-  const separator = current.length === 0 || current.endsWith('\n') ? '' : '\n';
-  writeAtomic(file, `${current}${separator}${entry}`);
+  // 空脚手架：ensureDesktopProfileInit 会把新 profile 的 patch 写成 `[]`（空 flow
+  // sequence）。直接在其后追加 block sequence 会得到非法 YAML（"[]" 之后不能再
+  // 出现 "- insert:"），所以只有注释 + `[]` 时先把脚手架丢掉，保留用户注释。
+  const lines = current.split('\n');
+  const meaningful = lines.filter((line) => {
+    const trimmed = line.trim();
+    return trimmed !== '' && !trimmed.startsWith('#') && trimmed !== '[]';
+  });
+  let base = current;
+  if (meaningful.length === 0) {
+    const kept = lines.filter((line) => line.trim() !== '[]' && line.trim() !== '');
+    base = kept.length === 0 ? '' : `${kept.join('\n')}\n`;
+  }
+  const separator = base.length === 0 || base.endsWith('\n') ? '' : '\n';
+  writeAtomic(file, `${base}${separator}${entry}`);
   return { changed: true, reason: 'appended', file };
 }
 

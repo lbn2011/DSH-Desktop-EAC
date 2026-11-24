@@ -153,6 +153,20 @@ test('renderQtPatchEntry emits a parseable insert row for the plugin', () => {
   assert.equal(parsed[0].insert.length, 1);
 });
 
+test('ensureQtDesktopPatch replaces the empty [] scaffold instead of emitting invalid YAML', () => {
+  const profileDir = tempRoot();
+  fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'), '# keep me\n[]\n');
+  const entry = qt.renderQtPatchEntry({ appBinary: '/opt/app/dsh-qt-app', addonPath: '/opt/addon/qt-bridge.node' });
+  const first = qt.ensureQtDesktopPatch({ profileDir, entry });
+  assert.equal(first.changed, true);
+  const text = fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8');
+  assert.match(text, /# keep me/);
+  assert.ok(!/^\[\]$/m.test(text), text);
+  const parsed = yaml.parse(text);
+  assert.equal(Array.isArray(parsed), true);
+  assert.equal(parsed[0].insert[0].id, 'dsh-qt-app');
+});
+
 test('renderQtPatchEntry appends the diagnostic probe row when asked', () => {
   const text = qt.renderQtPatchEntry({
     appBinary: '/a/dsh-qt-app',
