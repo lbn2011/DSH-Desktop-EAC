@@ -8,7 +8,8 @@
 
 - 入口接线已落地：EAC 侧新增 `qt-desktop`（产物诊断 / patch 播种 / 插件 tarball 安装 / 入口决策）与 `qt-entry-probe`（诊断探针），`boot-server` 增加「原生 Qt 入口」分支——不监听 WebUI，就绪由宽限期判定。
 - 机制链路已在**真实入口**跑通：`boot-server.startAndWait()` → 内核 `--profile qt-headless`（无 `--host/--port/--no-open`）→ 插件 `HostBridgeService` 自行拉起 Qt 子进程 → `hello/hello.ack` → `connected` → N-API 渲染 → `host.ping` → 退出回收。全程 `ss -ltn` 前后一致（**零新增监听**），退出后无残留 Qt 进程。
-- **正式验收仍阻塞**：内核 profile 需要「可安装的 JS 插件包」（`@deepseek-ai/dsh-qt-app` 的 npm tarball：`package.json` + `lib/**/*.js`）。现有 CI 工件（归档、裸 app、addon）都不含它，等 t61 的真实托管 npm pack 工件。按 captain 指示：**待新的锁/工件齐全再完成 t55**，本轮不以开发树材料声称正式验收通过。
+- **正式验收已在 Linux 上完成**（§4.2）：t62 的插件锁落地后（提交 `80593b4`，新增 `linux-x64-plugin` / `windows-x64-plugin`），本分支 rebase 到该锁之上，用**全部来自 CI 工件的已校验载荷**（app `f586cc5a…`、addon `86bdc061…`、plugin `b528dfec…`，`fetch-qt --check` 5/5 ok）从正式入口启动 Qt：握手、渲染、零新增监听、退出无残留全部成立，载荷无一是开发树现打。
+- 仍待托管/跨平台验证：`80593b4` 尚待 t63 复审；Windows 未跑（t62 的 Windows 缓存仅在 Linux 文件系统上校验过）；macOS 锁标记 unavailable。
 
 ## 2. 载荷来源与对 t55 早期结论的更正
 
@@ -69,6 +70,9 @@ EAC 自有诊断插件（绝对路径可被内核加载，t54 已验证）：仅
 | `node --test tests/qt-desktop.test.mjs` | `tests 21 / pass 21 / fail 0 / skipped 0`，exit 0 | `/data/qt-phase3/logs/t55-qt-desktop-tests.log` |
 | `node run-entry-e2e.cjs`（Node 22.19.0，真实入口） | exit 0 | `/data/qt-phase3/logs/t55-entry-e2e.log` |
 | `diff ss-before.txt ss-after.txt` | 无差异（`listeners identical`） | 同上目录 |
+| `node scripts/fetch-qt.mjs --source <staging-ci> --platform linux-x64 --cache <dist-root>/vendor/qt` | 5 项全部 `cached`，exit 0 | `/data/qt-phase3/logs/t55-acceptance-e2e.log` |
+| `node scripts/fetch-qt.mjs --check --platform linux-x64 --cache …` | `check ok` × 5（archive-tar-gz/archive-zip/app/addon/plugin），exit 0 | 同上 |
+| `node run-acceptance.cjs`（§4.2，全 CI 工件载荷） | exit 0 | 同上 |
 
 真实入口关键输出（逐字）：
 
@@ -90,12 +94,40 @@ EAC 自有诊断插件（绝对路径可被内核加载，t54 已验证）：仅
 
 负例（保留，未删除）：入口决策在载荷缺失时返回 `prompt` 而非 `web`——即「不自动开启监听」；`installQtPlugin` 对未校验 tarball / 包名不符 / 空摘要三种情况均抛错且不留半装。
 
+## 4.2 正式验收（全 CI 工件载荷，Linux）
+
+`reports/t55-acceptance-e2e.cjs`（同 §4 的机制驱动，改为全新临时 HOME/profile，且载荷全部取自 `vendor/qt` 已校验缓存）：
+
+- 载荷来源：`gh api .../artifacts/<id>/zip` 取三件真实工件 → 按 `<source>/<artifactName>/<stagedPath>` 布局 → `fetch-qt.mjs` 落缓存 → `--check` 5/5 ok。逐件摘要与锁一致：
+  - app `f586cc5a2ee71a9481f5f2382ca03f07bb0e766191c2ba122cc129337d6b904f`（425992 B，build run 裸 app）
+  - addon `86bdc061d786dcefbb992f54dcef974ee7dc50862575e46fbb626eef6731a60f`（470504 B，napi-prebuild）
+  - plugin `b528dfec79c07ee54009133fc0d3f456b4d98be899e5831106817a25b9055c80`（603582 B，CI npm pack 工件 14945083262 / run 45444359152）
+- 全新 profile（`qt-desktop`，`dsh.profile.bundles: ["@deepseek-ai/dsh-base"]`）→ `installQtPlugin` 从**校验过的 tarball** 装包（`{"installed":true,"reason":"installed"}`）→ `ensureQtDesktopPatch` 播种（`created`）→ 启动。
+
+关键输出（逐字）：
+
+```
+[diagnosis] {"ok":true,"platform":"linux-x64", … 三件 sha256 与锁一致 …}
+[plugin] {"installed":true,"reason":"installed","target":"…/profiles/qt-desktop/node_modules/@deepseek-ai/dsh-qt-app","name":"@deepseek-ai/dsh-qt-app","version":"0.1.0"}
+[patch] {"changed":true,"reason":"created","file":"…/profiles/qt-desktop/cordis.patch.yml"}
+[cordis] {"count":0,"paths":[]}
+[dsh] 启动（原生 Qt 入口，不监听 WebUI）: … --profile qt-desktop
+[started] {"webUrl":"","port":0,"entry":"qt"}
+[probe] {"states":["connecting","connected"],"hostState":"connected","epoch":"0ad809b8-…","handled":0,"failed":0,"bridgeSource":"explicit","bridgeDegraded":false,"html":"<h1>eac qt entry probe</h1>\n<p>via <strong>napi</strong></p>\n"}
+[dsh] 进程退出 code=0 signal=null
+[stopped] {"running":false,"webUrl":"","entry":"qt"}
+```
+
+- `ss -ltn` 前后零差异；退出后无 Qt 残留；`[cordis] count:0` 表示 profile 内无第二份 cordis（插件包只从宿主闭包解析）。
+- `handled:0`（而非机制轮的 4）：全新 profile 没有 settings/models 页，Qt 启动时不发 `llm.*` 请求；`renderer` 调用与 `host.ping` 仍由探针驱动并全部成功。
+- 判据达成情况：真实握手 ✅、一次渲染 ✅（真实 N-API HTML）、无新增监听 ✅、退出无残留 ✅、载荷全部为已校验 CI 工件 ✅。
+
 ## 5. 尚缺项与后续
 
-1. **JS 插件包（t61）**：需独立 app 仓 CI 的 `npm pack` 工件（含 `package.json`、`lib/**/*.js`、LICENSE、THIRD-PARTY-NOTICES.md），并把 `{platform}-plugin` 条目写进 `scripts/qt-artifacts.lock.json`。锁齐后：`fetch-qt.mjs` 取件 → `diagnoseQtArtifacts` 通过 → `installQtPlugin` 装包 → 入口可正式验收。
-2. **分发件与入口的对应关系**：正式验收须用**已校验的分发 tarball**（不是开发树现打），并按 t59 §4 的「同构建选择」整组取件：裸 app 用 build-run `*-app`，addon 用独立 napi-prebuild；不得把裸 app 摘要套到归档成员。
-3. **平台**：Windows 入口未跑（本机仅 Linux）；macOS 锁标记 unavailable，无产物。
-4. **本轮 e2e 的性质**：app 二进制与插件 tarball 均由开发工作树现打（43d15d5），因此只证明**接线机制**成立，不构成正式验收；已在 §4 与本行明确标注。
+1. **锁的复审**：`80593b4`（t62）尚待 t63 复审；本节的验收以该锁为前提，复审若有改动需按新摘要重跑（`fetch-qt --check` + §4.2 驱动）。
+2. **平台**：Windows 入口未跑（本机仅 Linux；t62 的 Windows 缓存只在 Linux 文件系统上校验过）；macOS 锁标记 unavailable，无产物。
+3. **分发件与入口的对应关系**：入口只消费 `*-app`（build-run 裸 app）与 `*-addon`（napi-prebuild），逐件按各自锁项校验；`*-archive-*` 只作分发包外壳证据、不参与装配（同构建两次编译，摘要不同，见 §2.2）。
+4. **机制轮 vs 验收轮**：§4 的机制 e2e 用开发树现打材料（43d15d5，tarball sha256 `043865b7…0d8f`），只证明接线；§4.2 才是分发件验收。两者日志分别保留。
 
 ## 6. 边界
 
