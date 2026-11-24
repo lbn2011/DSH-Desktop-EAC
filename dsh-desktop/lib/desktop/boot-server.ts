@@ -54,6 +54,14 @@ export interface BootServerCtx {
   updateRuntime?(): {overlays: string[]; env: NodeJS.ProcessEnv};
   /** 服务就绪后意外死亡（非主动重启、非退出中）时上抛。 */
   onServerDied?(info: { code: number | null; signal: string | null; logPath: string }): void;
+  /**
+   * 桌面入口模式：`web`（默认，起内核 WebUI 并等就绪 URL）/ `qt`（原生 Qt
+   * 入口：不传 --host/--port/--no-open，内核只装配 profile 里的 Qt 插件，
+   * 不监听任何端口）。Qt 模式的就绪信号是「子进程存活越过 grace」。
+   */
+  desktopEntry?(): 'web' | 'qt';
+  /** Qt 入口的就绪宽限（毫秒），默认 8000。 */
+  qtEntryGraceMs?(): number | undefined;
 }
 
 let ctx!: BootServerCtx;
@@ -136,8 +144,11 @@ async function startServer(unsafePortRetries = 4, overlays: string[] = [], revis
   healCredentialsVersion();
   // 稳定端口（stable-port）：复用 settings.webPort，避免每次 --port 0 换
   // origin 导致 localStorage 偏好丢失；同时避开 Chromium 受限端口。
+  // 入口模式：Qt 入口不监听端口，也就没有「稳定端口」可挑（webPort 恒 0）。
+  const entry: 'web' | 'qt' = ctx.desktopEntry?.() === 'qt' ? 'qt' : 'web';
+  const qtGraceMs = ctx.qtEntryGraceMs?.() ?? 8000;
   const requiredPort = ctx.requiredWebPort?.();
-  const webPort = await chooseStableWebPort({
+  const webPort = entry === 'qt' ? 0 : await chooseStableWebPort({
     loadSettings: () => ctx.loadSettings(),
     saveSettings: (_c: unknown, s: unknown) => ctx.saveSettings(s as Record<string, unknown>),
   }, requiredPort === undefined ? {} : {requiredPort});
@@ -170,7 +181,12 @@ async function startServer(unsafePortRetries = 4, overlays: string[] = [], revis
       }
     } catch { /* 无旧日志/读取失败都不影响启动 */ }
     const out = fs.createWriteStream(dshWebLogPath(), { flags: 'a' });
-    ctx.log('dsh', `启动: "${nodeBin}" "${bin}" --profile ${ctx.getDesktopProfile()} --host 127.0.0.1 --port ${webPort}`);
+    ctx.log(
+      'dsh',
+      entry === 'qt'
+        ? `启动（原生 Qt 入口，不监听 WebUI）: "${nodeBin}" "${bin}" --profile ${ctx.getDesktopProfile()}`
+        : `启动: "${nodeBin}" "${bin}" --profile ${ctx.getDesktopProfile()} --host 127.0.0.1 --port ${webPort}`,
+    );
     // --use-system-ca：让 dsh web 进程信任系统证书库（代理/MITM 场景下内置
     // node 的默认 CA 无法验证，导致插件市场等对外 fetch 失败）。
     const updateRuntime = ctx.updateRuntime?.();
@@ -185,7 +201,12 @@ async function startServer(unsafePortRetries = 4, overlays: string[] = [], revis
     // --no-open：内核 openBrowser 默认 true 会每轮启动弹一个系统浏览器标签。
     const proc = cp.spawn(
       nodeBin,
-      ['--use-system-ca', carrier, '--profile', ctx.getDesktopProfile(), ...patchArgs, '--host', '127.0.0.1', '--port', String(webPort), '--no-open'],
+      entry === 'qt'
+        // Qt 入口：内核只装配 profile 里的插件（含 dsh-qt-app），Qt 子进程由
+        // 插件自己的 HostBridgeService 拉起；不带 --host/--port/--no-open，
+        // 内核就不会起 WebUI 服务（t54 实测该形态零新增监听）。
+        ? ['--use-system-ca', carrier, '--profile', ctx.getDesktopProfile(), ...patchArgs]
+        : ['--use-system-ca', carrier, '--profile', ctx.getDesktopProfile(), ...patchArgs, '--host', '127.0.0.1', '--port', String(webPort), '--no-open'],
       {
         ...childProcessSpawnOptions(),
         cwd: ctx.getUserDataDir(),
@@ -199,7 +220,7 @@ async function startServer(unsafePortRetries = 4, overlays: string[] = [], revis
     // profile 首次引导（node_modules 缺失）时 dsh 要先跑 pnpm 装齐依赖，
     // 就绪等待放宽（下方 bootTimeoutMs）。
     const firstBoot = !fs.existsSync(path.join(ctx.desktopProfileDir(), 'node_modules'));
-    watchServerProc(proc, out, { expectedPort: webPort, unsafePortRetries, overlays, firstBoot, revision }).then(resolve, reject);
+    watchServerProc(proc, out, { expectedPort: webPort, unsafePortRetries, overlays, firstBoot, revision, entry, qtGraceMs }).then(resolve, reject);
   });
 }
 
@@ -210,6 +231,8 @@ interface WatchOpts {
   overlays: string[];
   firstBoot: boolean;
   revision: number;
+  entry: 'web' | 'qt';
+  qtGraceMs: number;
 }
 
 function watchServerProc(proc: ChildProcess, out: fs.WriteStream, opts: WatchOpts): Promise<string> {
@@ -219,6 +242,7 @@ function watchServerProc(proc: ChildProcess, out: fs.WriteStream, opts: WatchOpt
     let bootTimer: NodeJS.Timeout | null = null;
     // 0.1.2：stdout 就绪行携带的一次性 token URL（HTTP 探测胜出时的兜底值）。
     let probeFallbackUrl = '';
+    let stderrTail = '';
     const output = createStreamWriteGuard(out, {
       onError: (err) => ctx.log('warn', 'dsh web 日志流异常: ' + String((err && (err as Error).message) || err)),
     });
@@ -233,6 +257,15 @@ function watchServerProc(proc: ChildProcess, out: fs.WriteStream, opts: WatchOpt
       }
       if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
     };
+    // 原生 Qt 入口：没有就绪 URL 行可等（WebUI 根本没起）。就绪判据 = 子进程
+    // 存活越过 grace —— Qt 子进程由插件自己的 HostBridgeService 拉起，内核
+    // 就绪不等于 Qt 就绪，故 grace 只作「内核没在启动期崩掉」的下限，真实
+    // 握手证据由插件日志/诊断插件给出。提前退出仍走下方 exit 分支。
+    if (opts.entry === 'qt') {
+      const grace = setTimeout(() => finish(null, ''), opts.qtGraceMs);
+      grace.unref();
+      proc.once('exit', () => clearTimeout(grace));
+    }
     // 跨 chunk 行缓冲：就绪行（含一次性 token URL）若被管道分块截断，按块
     // split 会两半都匹配失败 → token 永久丢失（HTTP 探测超时后 401 白屏）。
     // 只处理完整行，尾段不完整行滚入下一块。
@@ -277,7 +310,14 @@ function watchServerProc(proc: ChildProcess, out: fs.WriteStream, opts: WatchOpt
         finish(null, m[1]!);
       }
     };
-    const onStderrData = (chunk: Buffer) => output.write(chunk);
+    // 原生 Qt 入口的失败原因几乎都写在 stderr（缺插件、Cordis 双身份、Qt 崩），
+    // 保留尾部给错误消息，省掉「只给日志路径」的二次翻查。
+    const onStderrData = (chunk: Buffer) => {
+      output.write(chunk);
+      if (opts.entry === 'qt') {
+        stderrTail = (stderrTail + chunk.toString()).slice(-800);
+      }
+    };
     proc.stdout!.on('data', onData);
     proc.stderr!.on('data', onStderrData);
     proc.once('error', (err) => finish(err, ''));
@@ -295,7 +335,7 @@ function watchServerProc(proc: ChildProcess, out: fs.WriteStream, opts: WatchOpt
     // favicon.svg。探测胜出时【不再立即返回】：token 只存在于 stdout 就绪行
     //（探测时行通常还没打印），再等一小窗口拿带 token 的 URL；窗口内没等到
     // 就绪行才回退裸 origin（rc.2 语义，兼容无鉴权老内核）。
-    if (restrictedPortOf(`http://127.0.0.1:${opts.expectedPort}`) === 0) {
+    if (opts.entry === 'web' && restrictedPortOf(`http://127.0.0.1:${opts.expectedPort}`) === 0) {
       const probeUrl = `http://127.0.0.1:${opts.expectedPort}`;
       void (async () => {
         while (!settled) {
@@ -337,7 +377,8 @@ function watchServerProc(proc: ChildProcess, out: fs.WriteStream, opts: WatchOpt
       const intentional = restartingServer || serverProc !== proc || unconfirmedProc === proc;
       if (serverProc === proc && unconfirmedProc !== proc) serverProc = null;
       if (!handedOff) {
-        finish(new Error(`dsh web 启动失败（退出码 ${code}）。日志: ${dshWebLogPath()}`), '');
+        const tail = opts.entry === 'qt' && stderrTail.trim() ? `\n--- stderr tail ---\n${stderrTail.trim()}` : '';
+        finish(new Error(`dsh ${opts.entry === 'qt' ? 'Qt 入口' : 'web'} 启动失败（退出码 ${code}）。日志: ${dshWebLogPath()}${tail}`), '');
       }
       if (!ctx.isQuitting() && !intentional && !handedOff && webUrl) {
         ctx.onServerDied?.({ code, signal, logPath: dshWebLogPath() });
@@ -346,11 +387,11 @@ function watchServerProc(proc: ChildProcess, out: fs.WriteStream, opts: WatchOpt
     // 兜底：就绪行与 HTTP 探测都未按时落地时超时。首次引导（pnpm 装依赖）
     // 放宽到 180 秒，稳态 60 秒。
     const bootTimeoutMs = opts.firstBoot ? 180000 : 60000;
-    bootTimer = setTimeout(
+    if (opts.entry === 'web') bootTimer = setTimeout(
       () => finish(new Error(`等待 dsh web 启动超时（${Math.round(bootTimeoutMs / 1000)} 秒）`), ''),
       bootTimeoutMs,
     );
-    bootTimer.unref();
+    bootTimer?.unref();
   });
 }
 
@@ -395,7 +436,10 @@ function waitUntilUp(url: string, timeoutMs = 120000, revision = lifecycleRevisi
 }
 
 /** 同一实例只允许一次启动；退出/停止使正在等待的启动失效。 */
-export async function startAndWait(overlays: string[] = [], timeoutMs = 300000): Promise<{ webUrl: string; port: number }> {
+export async function startAndWait(
+  overlays: string[] = [],
+  timeoutMs = 300000,
+): Promise<{ webUrl: string; port: number; entry: 'web' | 'qt' }> {
   if (starting || pendingStop) throw new Error('service-busy');
   starting = true;
   const revision = lifecycleRevision;
@@ -405,12 +449,20 @@ export async function startAndWait(overlays: string[] = [], timeoutMs = 300000):
     timer = setTimeout(() => { lifecycleRevision += 1; reject(timeoutError); }, timeoutMs);
   });
   try {
-    const url = await Promise.race([deadline, startServer(4, overlays, revision).then((u) => waitUntilUp(u, 120000, revision))]);
+    // 原生 Qt 入口没有 WebUI 可探活：就绪由 watchServerProc 的宽限期判定，
+    // 这里直接放行，避免对空 URL 做 HTTP 探测。
+    const entry = ctx.desktopEntry?.() === 'qt' ? 'qt' : 'web';
+    const url = await Promise.race([
+      deadline,
+      startServer(4, overlays, revision).then((u) => (entry === 'qt' ? u : waitUntilUp(u, 120000, revision))),
+    ]);
     assertStartAllowed(revision);
     webUrl = url;
     let port = 0;
     try { port = Number(new URL(url).port) || 0; } catch { /* 保持 0 */ }
-    return { webUrl: url, port };
+    // Qt 入口下 webUrl 为空串、port 为 0 —— 这是「按设计不监听」，不是失败；
+    // 调用方必须据 entry 区分，别把 port 0 当成端口选择失败。
+    return { webUrl: url, port, entry };
   } catch (err) {
     if (err === timeoutError) {
       // 超时取消就绪等待后，仍需持有启动锁直到自有进程树退出。
@@ -446,7 +498,11 @@ export function stopServer(): Promise<void> {
 /** 重启前与退出路径共用严格停止语义，不再超时后放行。 */
 export function killAndWaitForRestart(): Promise<void> { return stopServer(); }
 
-export function state(): { running: boolean; webUrl: string } {
+export function state(): { running: boolean; webUrl: string; entry: 'web' | 'qt' } {
   // guard 等写操作以 running 作围栏；树级停止未确认时，root exit 不能放行。
-  return { running: !!(serverProc && (serverProc.exitCode === null || unconfirmedProc === serverProc)), webUrl };
+  return {
+    running: !!(serverProc && (serverProc.exitCode === null || unconfirmedProc === serverProc)),
+    webUrl,
+    entry: ctx.desktopEntry?.() === 'qt' ? 'qt' : 'web',
+  };
 }
