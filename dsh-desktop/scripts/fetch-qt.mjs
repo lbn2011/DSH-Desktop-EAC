@@ -23,7 +23,7 @@ const DEFAULT_LOCK = path.join(ROOT, 'scripts', 'qt-artifacts.lock.json');
 const DEFAULT_CACHE = path.join(ROOT, 'vendor', 'qt');
 const SHA256 = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
-const KINDS = new Set(['archive', 'app', 'addon']);
+const KINDS = new Set(['archive', 'app', 'addon', 'plugin']);
 const FORMATS = new Set(['tar.gz', 'zip', 'nsis', 'elf', 'pe']);
 const AVAILABILITY = new Set(['ci-artifact']);
 const PLATFORM_STATUS = new Set(['verified', 'unavailable']);
@@ -98,7 +98,7 @@ function usage() {
   --cache DIR       Cache root (default: dsh-desktop/vendor/qt).
   --lock FILE       Alternate lock file (default: scripts/qt-artifacts.lock.json).
   --platform NAME   Only fetch one platform, for example linux-x64.
-  --kind KIND       Only fetch archive, app, or addon.
+  --kind KIND       Only fetch archive, app, addon, or plugin.
   --check           Verify only the cache; do not read sources.
   --list            Print the lock matrix without touching the cache.
   --force           Replace a valid cache entry from --source.
@@ -158,6 +158,12 @@ function validateLock(lock) {
       throw new UsageError(`provenance.${key} must be a 40-character lowercase commit`);
     }
   }
+  if (provenance.pluginRun !== undefined && !Number.isInteger(provenance.pluginRun)) {
+    throw new UsageError('provenance.pluginRun must be a workflow run id');
+  }
+  if (provenance.pluginAppCommit !== undefined && !COMMIT.test(provenance.pluginAppCommit)) {
+    throw new UsageError('provenance.pluginAppCommit must be a 40-character lowercase commit');
+  }
   if (typeof provenance.appRepository !== 'string' || !provenance.appRepository.includes('/')) {
     throw new UsageError('provenance.appRepository must be owner/name');
   }
@@ -186,6 +192,7 @@ function validateLock(lock) {
   }
   const ids = new Set();
   const targets = new Set();
+  let hasPlugin = false;
   for (const artifact of lock.artifacts) {
     if (artifact === null || typeof artifact !== 'object') {
       throw new UsageError('artifact entries must be objects');
@@ -214,8 +221,16 @@ function validateLock(lock) {
     if (origin === null || typeof origin !== 'object') {
       throw new UsageError(`${artifact.id}.origin is required`);
     }
-    if (!['test', 'build'].includes(origin.run)) {
-      throw new UsageError(`${artifact.id}.origin.run must be test or build`);
+    if (!['test', 'build', 'plugin'].includes(origin.run)) {
+      throw new UsageError(`${artifact.id}.origin.run must be test, build, or plugin`);
+    }
+    if (artifact.kind === 'plugin') {
+      hasPlugin = true;
+      if (origin.run !== 'plugin') {
+        throw new UsageError(`${artifact.id}.origin.run must be plugin for a plugin artifact`);
+      }
+    } else if (origin.run === 'plugin') {
+      throw new UsageError(`${artifact.id}.origin.run=plugin requires kind=plugin`);
     }
     const expectedRun = provenance[`${origin.run}Run`];
     if (origin.runId !== expectedRun) {
@@ -227,6 +242,9 @@ function validateLock(lock) {
     const target = `${artifact.platform}/${artifact.kind}/${artifact.file}`;
     if (targets.has(target)) throw new UsageError(`duplicate cache path: ${target}`);
     targets.add(target);
+  }
+  if (hasPlugin && !COMMIT.test(provenance.pluginAppCommit ?? '')) {
+    throw new UsageError('provenance.pluginAppCommit is required for plugin artifacts');
   }
   return lock;
 }
@@ -437,7 +455,7 @@ function checkOne(cacheRoot, artifact) {
 function listLock(lock, artifacts) {
   process.stdout.write(`fetch-qt: app ${lock.provenance.appRepository}@${lock.provenance.appCommit}\n`);
   process.stdout.write(`fetch-qt: addon ${lock.provenance.addonRepository}@${lock.provenance.addonCommit}\n`);
-  process.stdout.write(`fetch-qt: runs test=${lock.provenance.testRun} build=${lock.provenance.buildRun}\n`);
+  process.stdout.write(`fetch-qt: runs test=${lock.provenance.testRun} build=${lock.provenance.buildRun}${lock.provenance.pluginRun === undefined ? '' : ` plugin=${lock.provenance.pluginRun}`}\n`);
   for (const [name, platform] of Object.entries(lock.platforms)) {
     process.stdout.write(`platform ${name}: ${platform.status}${platform.reason === null ? '' : ` (${platform.reason})`}\n`);
   }
