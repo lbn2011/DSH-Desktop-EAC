@@ -14,6 +14,8 @@
     "fetch-pnpm": "npm run build && node scripts/fetch-pnpm.js",
     "fetch-runtime": "npm run build && node scripts/fetch-node.js && node scripts/fetch-npm.js && node scripts/fetch-pnpm.js",
     "fetch-kernel": "npm run build && node scripts/fetch-kernel.js",
+    "fetch-qt": "node scripts/fetch-qt.mjs",
+    "test:qt-artifacts": "node --test tests/fetch-qt.test.mjs",
     "gen-kernel-overrides": "npm run build && node scripts/gen-kernel-overrides.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json",
