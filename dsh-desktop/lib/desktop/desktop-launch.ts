@@ -24,6 +24,7 @@ import os = require('node:os');
 import path = require('node:path');
 
 import * as qt from './qt-desktop';
+import { DSH_QT_PLUGIN_INVENTORY_ENV, writePluginInventorySnapshot } from './plugin-inventory-snapshot';
 
 type Log = (tag: string, message: string) => void;
 
@@ -201,12 +202,23 @@ export function applyQtProfile(plan: DesktopLaunchPlan, profileDir: string = pla
     profileDir,
     expectedSha256: diagnosis.plugin.sha256,
   });
+  const configDir = path.join(plan.userDataDir, 'qt');
   const hostEnv: Record<string, string> = {
     ...qt.qtDesktopSettings(readDesktopSettings(plan.settingsFile)).hostEnv,
     [qt.QT_APP_BINARY_ENV]: plan.appBinary,
     [qt.QT_NAPI_PATH_ENV]: plan.addonPath,
-    DSH_QT_CONFIG_DIR: path.join(plan.userDataDir, 'qt'),
+    DSH_QT_CONFIG_DIR: configDir,
   };
+  // t106：只读快照先于受管 patch 写入。失败时不注入路径；下一次成功启动才
+  // 让消费端看到它。Qt 0.1.0 暂不读取该变量，不影响既有启动。
+  const snapshot = writePluginInventorySnapshot({
+    dshHome: plan.home,
+    activeProfile: plan.profileName,
+    configDir,
+  });
+  if (snapshot.ok && snapshot.file) {
+    hostEnv[DSH_QT_PLUGIN_INVENTORY_ENV] = snapshot.file;
+  }
   const entry = qt.renderQtPatchEntry({
     appBinary: plan.appBinary,
     addonPath: plan.addonPath,

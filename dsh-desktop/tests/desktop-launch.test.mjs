@@ -273,6 +273,15 @@ test('applyQtProfile installs the pinned tarball and seeds only its managed bloc
   assert.match(patchText, /user-marker/);
   assert.match(patchText, /eac-qt-desktop/);
   assert.match(patchText, /dsh-qt-app/);
+  // t106：只读快照路径必须注入到受管块，且文件真实存在、字段可解析。
+  const snapshotFile = path.join(userDataDir, 'qt', 'plugin-inventory.qt-desktop.v1.json');
+  assert.ok(fs.existsSync(snapshotFile), 'snapshot file should exist');
+  assert.ok(patchText.includes('DSH_QT_PLUGIN_INVENTORY'), 'snapshot env should be in managed patch');
+  assert.ok(patchText.includes(snapshotFile), 'snapshot path should be in managed patch');
+  const snapshot = JSON.parse(fs.readFileSync(snapshotFile, 'utf8'));
+  assert.equal(snapshot.schemaVersion, 1);
+  assert.equal(snapshot.activeProfile, 'qt-desktop');
+  assert.equal(fs.statSync(snapshotFile).mode & 0o777, 0o600);
 
   const second = launch.applyQtProfile(plan);
   assert.equal(second.plugin.reason, 'up-to-date');
