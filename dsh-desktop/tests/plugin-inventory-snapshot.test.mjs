@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -201,6 +202,124 @@ test('oversize snapshot fails closed before writing or returning a path', () => 
   assert.equal(result.errorCode, 'snapshot_too_large');
   assert.equal(result.file, undefined);
   assert.ok(!fs.existsSync(path.join(home, 'desktop', 'qt')));
+});
+
+test('F1: a real child gets the current path or empty, never a stale parent value', () => {
+  const home = tempHome();
+  const dir = writeProfile(home, 'qt-desktop', { bundles: ['@a/pet'] });
+  installPackage(dir, '@a/pet');
+  const stale = path.join(home, 'stale-old-launch.json');
+  const previous = process.env[snap.DSH_QT_PLUGIN_INVENTORY_ENV];
+  process.env[snap.DSH_QT_PLUGIN_INVENTORY_ENV] = stale;
+  try {
+    const success = build(home);
+    assert.equal(success.ok, true, success.errorCode);
+    assert.equal(success.file, path.join(home, 'desktop', 'qt', 'plugin-inventory.qt-desktop.v1.json'));
+
+    const successEnv = { ...process.env, ...snap.pluginInventoryEnvFor(success) };
+    assert.equal(successEnv[snap.DSH_QT_PLUGIN_INVENTORY_ENV], success.file);
+    const successChild = spawnSync(process.execPath, [
+      '-e', 'process.stdout.write(process.env.DSH_QT_PLUGIN_INVENTORY || "")',
+    ], { env: successEnv, encoding: 'utf8' });
+    assert.equal(successChild.status, 0);
+    assert.equal(successChild.stdout, success.file);
+
+    // 先保住一份旧快照，再用超过最终字节上限的数据让本次构建失败。
+    const before = fs.readFileSync(success.file);
+    const bundles = [];
+    for (let i = 0; i < 254; i += 1) {
+      bundles.push('@x/' + 'a'.repeat(180) + String(i).padStart(4, '0'));
+    }
+    writeProfile(home, 'qt-desktop', { bundles });
+    const failed = build(home);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.errorCode, 'snapshot_too_large');
+    assert.ok(fs.readFileSync(success.file).equals(before), 'failed build must not delete another launch snapshot');
+
+    const failedEnv = { ...process.env, ...snap.pluginInventoryEnvFor(failed) };
+    assert.equal(failedEnv[snap.DSH_QT_PLUGIN_INVENTORY_ENV], '');
+    const failedChild = spawnSync(process.execPath, [
+      '-e', 'process.stdout.write(process.env.DSH_QT_PLUGIN_INVENTORY || "")',
+    ], { env: failedEnv, encoding: 'utf8' });
+    assert.equal(failedChild.status, 0);
+    assert.equal(failedChild.stdout, '');
+  } finally {
+    if (previous === undefined) delete process.env[snap.DSH_QT_PLUGIN_INVENTORY_ENV];
+    else process.env[snap.DSH_QT_PLUGIN_INVENTORY_ENV] = previous;
+  }
+});
+
+test('F2: private directory and temp file are created with POSIX modes', { skip: process.platform === 'win32' }, () => {
+  const home = tempHome();
+  const dir = writeProfile(home, 'qt-desktop', { bundles: ['@a/pet'] });
+  installPackage(dir, '@a/pet');
+  const configDir = path.join(home, 'desktop', 'qt');
+  fs.mkdirSync(configDir, { recursive: true, mode: 0o755 });
+
+  let opened = null;
+  const originalOpen = fs.openSync;
+  fs.openSync = function patchedOpen(file, flags, mode) {
+    const fd = originalOpen.call(fs, file, flags, mode);
+    if (String(file).includes('.tmp-')) {
+      opened = { flags: String(flags), mode, actualMode: fs.fstatSync(fd).mode & 0o777 };
+    }
+    return fd;
+  };
+  let result;
+  try {
+    result = build(home);
+  } finally {
+    fs.openSync = originalOpen;
+  }
+  assert.equal(result.ok, true, result.errorCode);
+  assert.ok(opened, 'snapshot temp file must be opened explicitly');
+  assert.equal(opened.flags.includes('wx'), true);
+  assert.equal(opened.mode & 0o777, 0o600);
+  assert.equal(opened.actualMode, 0o600);
+  assert.equal(fs.statSync(configDir).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(result.file).mode & 0o777, 0o600);
+  const leftovers = fs.readdirSync(configDir).filter((name) => name.includes('.tmp-'));
+  assert.deepEqual(leftovers, []);
+});
+
+test('F3/F5: the cap is final UTF-8 bytes on disk, not compact JSON or nominal entry count', () => {
+  const home = tempHome();
+  const bundles = [];
+  for (let i = 0; i < 254; i += 1) {
+    bundles.push('@x/' + 'a'.repeat(180) + String(i).padStart(4, '0'));
+  }
+  writeProfile(home, 'qt-desktop', { bundles });
+  const result = build(home);
+  assert.equal(snap.SNAPSHOT_MAX_ENTRIES, 4096);
+  assert.equal(result.ok, false, '254 entries compact to <256KiB but pretty-print above it');
+  assert.equal(result.errorCode, 'snapshot_too_large');
+  assert.equal(result.file, undefined);
+  assert.equal(fs.existsSync(path.join(home, 'desktop', 'qt')), false);
+});
+
+test('F4: a patch name that changes semantic identity changes the key', () => {
+  const homeA = tempHome();
+  const dirA = writeProfile(homeA, 'qt-desktop', {
+    packages: ['@a/pet'],
+    patch: "- id: pet-a\n  name: '@a/pet'\n",
+  });
+  installPackage(dirA, '@a/pet');
+  const withName = build(homeA);
+
+  const homeB = tempHome();
+  writeProfile(homeB, 'qt-desktop', {
+    packages: ['@a/pet'],
+    patch: '- id: pet-a\n',
+  });
+  const withoutName = build(homeB);
+
+  const a = withName.snapshot.entries.find((entry) => entry.kind === 'plugin');
+  const b = withoutName.snapshot.entries.find((entry) => entry.kind === 'plugin');
+  assert.ok(a && b);
+  assert.notEqual(a.key, b.key);
+  assert.equal(a.packageName, '@a/pet');
+  assert.equal(b.packageName, null);
+  assert.equal(b.state, 'unknown');
 });
 
 test('invalid activeProfile fails closed without a file path', () => {

@@ -12,14 +12,13 @@
 //   · 同一 profile 内，包名 + 声明 id 完全相同的多个声明无法消解时，
 //     该 key 标记 unknown/conflict，绝不按顺序挑选；
 //   · 文件读取有字节/行数上限；错误只落枚举码，不落原始路径或文本；
-//   · 快照按 activeProfile 分文件，原子替换（writeJsonAtomic），并发启动
-//     不会把不同 activeProfile 混到同一个消费路径。
+//   · 快照按 activeProfile 分文件，私有目录内原子替换，并发启动不会把
+//     不同 activeProfile 混到同一个消费路径。
 
 import fs = require('node:fs');
 import path = require('node:path');
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { parsePatchData } from '../bundle-identity';
-import { writeJsonAtomic } from '../atomic-json';
 import { canonicalBundleId } from '../../plugin-manager-state';
 import {
   isSafeProfileName,
@@ -63,7 +62,11 @@ export interface SnapshotEntry {
   packageName: string | null;
   /** 原始声明身份：bundle 包名、patch 的原始 id、removed 的原始 id。 */
   declarationId: string;
-  /** 仅用于展示：可信包名 || declarationId；不参与 key。 */
+  /**
+   * 仅用于展示：可信包名 || declarationId，本身不参与 key。注意 patch 的
+   * `name` 若命中可信包名，会作为 packageName 进入身份 key；这是语义身份，
+   * 不是显示名，改 name 来源会改变 key。
+   */
   name: string;
   distributionClass: DistributionClass;
   state: PluginState;
@@ -344,6 +347,69 @@ export function snapshotEntryKey(
   return createHash('sha256').update(encoded, 'utf8').digest('hex');
 }
 
+/**
+ * 子进程应使用的快照环境。成功只给本次生成路径；失败显式给空串，覆盖父进程
+ * 可能遗留的旧值（`{...process.env, ...hostEnv}` 时不会被旧值穿透）。
+ */
+export function pluginInventoryEnvFor(result: SnapshotBuildResult): Record<string, string> {
+  return {
+    [DSH_QT_PLUGIN_INVENTORY_ENV]: result.ok && result.file ? result.file : '',
+  };
+}
+
+/** 目录从创建起即 0700；Windows 忽略 POSIX 模式，权限语义未验证。 */
+function ensurePrivateDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') fs.chmodSync(dir, 0o700);
+}
+
+/**
+ * 提供方私有的原子写：临时文件用 'wx' + 0600 创建，写完 fsync，再换入。
+ * 不复用 atomic-json 的默认 0644 临时文件语义，也不改它的全局行为。
+ */
+function writeSnapshotAtomic(file: string, payload: Buffer): void {
+  const dir = path.dirname(file);
+  ensurePrivateDir(dir);
+  const tmp = file + '.tmp-' + Date.now() + '-' + randomBytes(4).toString('hex');
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(tmp, 'wx', 0o600);
+    fs.writeFileSync(fd, payload);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    try {
+      fs.renameSync(tmp, file);
+    } catch {
+      // Windows 目标被短暂占用时，先备份旧目标再换入；失败还原。
+      const old = file + '.old-' + randomBytes(4).toString('hex');
+      let saved = false;
+      try {
+        fs.renameSync(file, old);
+        saved = true;
+      } catch {
+        // 目标原本不存在：直接换入。
+      }
+      try {
+        fs.renameSync(tmp, file);
+      } catch (err) {
+        if (saved) {
+          try { fs.renameSync(old, file); } catch { /* 尽力还原 */ }
+        }
+        throw err;
+      }
+      if (saved) {
+        try { fs.rmSync(old, { force: true, maxRetries: 3 }); } catch { /* 残留由下次写入清扫 */ }
+      }
+    }
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* 已关闭/失败 */ }
+    }
+    try { fs.rmSync(tmp, { force: true }); } catch { /* rename 成功后不存在 */ }
+  }
+}
+
 function stateFor(
   kind: SnapshotEntryKind,
   packageName: string | null,
@@ -612,14 +678,15 @@ export function writePluginInventorySnapshot(opts: SnapshotBuildOptions): Snapsh
     profiles,
     entries,
   };
-  if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > SNAPSHOT_MAX_JSON_BYTES) {
+  // 上限以最终 UTF-8 落盘字节为准（缩进 + 结尾换行），不是紧凑 JSON。
+  const payload = Buffer.from(JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+  if (payload.length > SNAPSHOT_MAX_JSON_BYTES) {
     return { ok: false, errorCode: 'snapshot_too_large' };
   }
   const configDir = path.resolve(opts.configDir ?? path.join(dshHome, 'desktop', 'qt'));
   const file = path.join(configDir, `plugin-inventory.${opts.activeProfile}.v1.json`);
   try {
-    writeJsonAtomic(file, snapshot);
-    try { fs.chmodSync(file, 0o600); } catch { /* 平台不支持时保持默认 */ }
+    writeSnapshotAtomic(file, payload);
   } catch {
     return { ok: false, errorCode: 'write_failed' };
   }

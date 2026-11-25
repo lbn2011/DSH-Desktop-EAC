@@ -24,7 +24,7 @@ import os = require('node:os');
 import path = require('node:path');
 
 import * as qt from './qt-desktop';
-import { DSH_QT_PLUGIN_INVENTORY_ENV, writePluginInventorySnapshot } from './plugin-inventory-snapshot';
+import { pluginInventoryEnvFor, writePluginInventorySnapshot } from './plugin-inventory-snapshot';
 
 type Log = (tag: string, message: string) => void;
 
@@ -216,9 +216,7 @@ export function applyQtProfile(plan: DesktopLaunchPlan, profileDir: string = pla
     activeProfile: plan.profileName,
     configDir,
   });
-  if (snapshot.ok && snapshot.file) {
-    hostEnv[DSH_QT_PLUGIN_INVENTORY_ENV] = snapshot.file;
-  }
+  Object.assign(hostEnv, pluginInventoryEnvFor(snapshot));
   const entry = qt.renderQtPatchEntry({
     appBinary: plan.appBinary,
     addonPath: plan.addonPath,
