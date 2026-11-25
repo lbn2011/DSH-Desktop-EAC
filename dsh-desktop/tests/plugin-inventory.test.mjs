@@ -47,15 +47,46 @@ function tempHome() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'eac-plugin-inventory-'));
 }
 
-function writeProfile(home, name, { patch, bundles, deps }) {
+const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+const SCRIPT_NAME = /\.(?:js|mjs|cjs|node|json)$/i;
+
+function installPackage(dir, name) {
+  const parts = name.split('/');
+  fs.mkdirSync(path.join(dir, 'node_modules', ...parts), { recursive: true });
+}
+
+function writeProfile(home, name, { patch, bundles, deps, omitInstall = false, notInstalled = [], autoDeps = true }) {
   const dir = path.join(home, 'profiles', name);
   fs.mkdirSync(dir, { recursive: true });
   if (patch !== undefined) fs.writeFileSync(path.join(dir, 'cordis.patch.yml'), patch);
-  if (bundles !== undefined || deps !== undefined) {
+  const patchNames = [];
+  for (const match of (patch || '').matchAll(/^\s*name:\s*['"]?([^'"#\n]+?)['"]?\s*$/gm)) {
+    const packageName = match[1].trim();
+    if (!PACKAGE_NAME.test(packageName) || SCRIPT_NAME.test(packageName)) continue;
+    patchNames.push(packageName);
+  }
+  // t100 N2：patch name 只有出现在 dependencies/bundles 里才可信。夹具默认把
+  // 合法 patch 包名登记为依赖，使既有用例仍代表“profile 真的声明了这个包”。
+  const effectiveDeps = { ...(deps || {}) };
+  if (autoDeps) {
+    for (const packageName of patchNames) {
+      if (!(packageName in effectiveDeps)) effectiveDeps[packageName] = '0.0.0-fixture';
+    }
+  }
+  const declared = [...(bundles || []), ...Object.keys(effectiveDeps)];
+  // 夹具默认让声明的包在 node_modules 下存在；t100 N3 用 omitInstall/notInstalled
+  // 显式构造“已声明但未安装”，避免其它用例把“未安装”误当“已启用”。
+  if (!omitInstall) {
+    for (const packageName of new Set([...declared, ...patchNames])) {
+      if (notInstalled.includes(packageName)) continue;
+      installPackage(dir, packageName);
+    }
+  }
+  if (bundles !== undefined || deps !== undefined || patchNames.length > 0) {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
       name: 'dsh-profile-' + name,
       private: true,
-      dependencies: deps || {},
+      dependencies: effectiveDeps,
       dsh: { profile: { bundles: bundles || [] } },
     }, null, 2) + '\n');
   }
@@ -91,7 +122,7 @@ test('qt-desktop profile rows are marked native and read disabled from the patch
   assert.equal(market.disabled, false);
   // 允许字段白名单：不允许出现路径/config/凭据等字段。
   const allowed = new Set(['id', 'name', 'packageName', 'kind', 'origin', 'distributionClass',
-    'state', 'enabled', 'disabled', 'source', 'capability']);
+    'state', 'enabled', 'disabled', 'installed', 'source', 'capability']);
   for (const row of rows.plugins) {
     for (const key of Object.keys(row)) {
       assert.ok(allowed.has(key), 'unexpected field ' + key + ' on row ' + row.id);
@@ -201,12 +232,13 @@ test('an unparseable patch is reported, not thrown, and yields no fake enabled r
   const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
   assert.ok(rows.parseError, 'parse failure is surfaced honestly');
   const byId = new Map(rows.plugins.map((p) => [p.id, p]));
-  // patch 不可解析时禁用状态不可靠 → 不输出声称 enabled 的行；
-  // bundle 行仍在（bundle 声明独立于 patch），state=unknown 不谎报。
+  // N4：bundle 声明独立于 patch；坏 patch 不能把 bundle-only 行污染成 unknown。
   const compact = byId.get('compact');
   assert.ok(compact);
-  assert.equal(compact.state, 'unknown', 'with an unreliable patch, state is unknown, not a lie');
-  assert.equal(compact.enabled, null, 'enabled is null (unknown)');
+  assert.equal(compact.source, 'bundle');
+  assert.equal(compact.state, 'enabled', 'bundle-only state is independent of the broken patch');
+  assert.equal(compact.enabled, true);
+  assert.equal(compact.disabled, false, 'no fabricated disabled declaration');
 });
 
 test('an absent profile directory yields an empty honest inventory, not a crash', () => {
@@ -267,7 +299,7 @@ test('F2: patch id and bundle package for the same plugin dedupe with canonical 
   assert.equal(wall[0].source, 'bundle+patch');
 });
 
-test('F3: unparseable patch yields state unknown, never a fake disabled:true', () => {
+test('F3/N4: unparseable patch never fakes disabled and does not contaminate bundle-only rows', () => {
   const home = tempHome();
   writeProfile(home, 'qt-desktop', {
     patch: '- insert: [unclosed\n  bad yaml: : :\n',
@@ -277,8 +309,9 @@ test('F3: unparseable patch yields state unknown, never a fake disabled:true', (
   assert.ok(rows.parseError);
   const compact = rows.plugins.find((p) => p.id === 'dsh-compact' || p.id === 'compact');
   assert.ok(compact);
-  assert.equal(compact.state, 'unknown', 'unreliable patch means state unknown');
-  assert.equal(compact.enabled, null, 'enabled is null (unknown), not false-by-lie');
+  assert.equal(compact.source, 'bundle');
+  assert.equal(compact.state, 'enabled', 'bundle-only state comes from package.json, not the broken patch');
+  assert.equal(compact.enabled, true);
   assert.equal(compact.disabled, false, 'no fabricated disabled declaration');
 });
 
@@ -355,7 +388,8 @@ test('F7: path-shaped names are reduced to basename; paths never enter the outpu
   const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
   const probe = rows.plugins.find((p) => p.id === 'probe');
   assert.ok(probe);
-  assert.equal(probe.name, 'qt-entry-probe.js', 'only the basename is exposed');
+  assert.equal(probe.name, 'probe', 'N5: display name is the canonical id, not the patch file basename');
+  assert.equal(probe.packageName, null, 'N2: a script basename is never treated as an npm package');
   assert.ok(JSON.stringify(rows).indexOf('/tmp/secret') === -1, 'no absolute path in output');
 });
 
@@ -452,4 +486,167 @@ test('an empty patch file is an empty declaration list, not a parse error', () =
   assert.deepEqual(rows.configErrors, []);
   assert.equal(rows.plugins.length, 1);
   assert.equal(rows.plugins[0].id, 'dsh-base');
+});
+
+test('t100 N1: scoped bundle + reliably mapped patch merge, distinct scoped packages stay distinct', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    patch: "- id: dsh-pet\n  name: '@vendor/dsh-pet'\n",
+    bundles: ['@vendor/dsh-pet', '@vendor/dsh-cat', '@other/dsh-pet'],
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  assert.equal(rows.plugins.length, 3, 'three distinct packages → three rows');
+  assert.ok(rows.plugins.every((p) => !p.id.startsWith('scoped-')), 'no opaque scoped-<hex> ids');
+  const pet = rows.plugins.find((p) => p.packageName === '@vendor/dsh-pet');
+  assert.ok(pet);
+  assert.equal(pet.id, 'dsh-pet');
+  assert.equal(pet.source, 'bundle+patch');
+  assert.equal(pet.kind, 'plugin');
+  assert.equal(pet.name, '@vendor/dsh-pet');
+  assert.equal(pet.installed, true);
+  const cat = rows.plugins.find((p) => p.packageName === '@vendor/dsh-cat');
+  assert.equal(cat.id, '@vendor/dsh-cat');
+  assert.equal(cat.kind, 'bundle');
+  assert.equal(cat.name, '@vendor/dsh-cat');
+  const other = rows.plugins.find((p) => p.packageName === '@other/dsh-pet');
+  assert.equal(other.id, '@other/dsh-pet');
+  assert.notEqual(cat.id, other.id);
+});
+
+test('t100 N2: script basenames and names without package.json evidence are never packageName', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: [],
+    patch: "- id: eac-qt-entry-probe\n  name: '/data/secret/path/qt-entry-probe.js'\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const probe = rows.plugins.find((p) => p.id === 'eac-qt-entry-probe');
+  assert.ok(probe);
+  assert.equal(probe.packageName, null);
+  assert.equal(probe.name, 'eac-qt-entry-probe');
+  assert.equal(probe.installed, null);
+  assert.equal(probe.state, 'unknown', 'no install evidence → unknown, never enabled');
+  assert.ok(!JSON.stringify(rows).includes('/data/secret/path'));
+
+  const home2 = tempHome();
+  writeProfile(home2, 'qt-desktop', {
+    bundles: [],
+    autoDeps: false,
+    patch: "- id: unclaimed\n  name: 'totally-other-package'\n  disabled: false\n",
+  });
+  const rows2 = inventory.collectProfilePlugins({ dshHome: home2, profileName: 'qt-desktop' });
+  const unclaimed = rows2.plugins.find((p) => p.id === 'unclaimed');
+  assert.equal(unclaimed.packageName, null, 'a valid-looking name absent from package.json is not a package');
+});
+
+test('t100 N3: declared but not installed is missing, never enabled', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['dsh-compact'],
+    omitInstall: true,
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const compact = rows.plugins.find((p) => p.id === 'compact');
+  assert.ok(compact);
+  assert.equal(compact.installed, false);
+  assert.equal(compact.state, 'missing');
+  assert.equal(compact.enabled, null);
+  assert.equal(compact.disabled, false);
+
+  const home2 = tempHome();
+  writeProfile(home2, 'qt-desktop', {
+    bundles: [],
+    patch: "- id: plugin-x\n  name: 'dsh-plugin-x'\n",
+    notInstalled: ['dsh-plugin-x'],
+  });
+  const rows2 = inventory.collectProfilePlugins({ dshHome: home2, profileName: 'qt-desktop' });
+  const px = rows2.plugins.find((p) => p.id === 'plugin-x');
+  assert.equal(px.installed, false);
+  assert.equal(px.state, 'missing');
+  assert.equal(px.enabled, null);
+});
+
+test('t100 N3: a directory link counts as installed but not as loadable capability', () => {
+  const home = tempHome();
+  const dir = writeProfile(home, 'qt-desktop', { bundles: ['dsh-linked'], omitInstall: true });
+  fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
+  const target = path.join(home, 'not-a-real-package-dir');
+  fs.symlinkSync(target, path.join(dir, 'node_modules', 'dsh-linked'),
+    process.platform === 'win32' ? 'junction' : 'dir');
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const linked = rows.plugins.find((p) => p.id === 'dsh-linked');
+  assert.equal(linked.installed, true, 'link itself is filesystem evidence of presence');
+  assert.equal(linked.capability, 'unknown', 'presence does not prove loadability');
+  assert.ok(!JSON.stringify(rows).includes('not-a-real-package-dir'));
+});
+
+test('t100 N5: display name is packageName || id across profiles', () => {
+  const home = tempHome();
+  // 同一插件在 web 只有 bundle 声明、在 native 还有无 name 的 patch 行；
+  // 旧实现会分别输出 'dsh-compact' 与 'compact'。
+  writeProfile(home, 'web-desktop', { bundles: ['dsh-compact'] });
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['dsh-compact'],
+    patch: '- id: compact\n',
+  });
+  const web = inventory.collectProfilePlugins({ dshHome: home, profileName: 'web-desktop' });
+  const qt = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const w = web.plugins.find((p) => p.id === 'compact');
+  const q = qt.plugins.find((p) => p.id === 'compact');
+  assert.equal(w.name, 'dsh-compact');
+  assert.equal(q.name, 'dsh-compact');
+  assert.equal(w.name, q.name);
+});
+
+test('t100 N6: isSafeProfileName precheck rejects traversal and separators', () => {
+  assert.equal(typeof inventory.isSafeProfileName, 'function');
+  assert.equal(inventory.isSafeProfileName('qt-desktop'), true);
+  for (const bad of ['../profiles/real', 'a/b', 'a\\b', '.', '..', '', null, 42]) {
+    assert.equal(inventory.isSafeProfileName(bad), false, String(bad));
+  }
+});
+
+test('t100 N7: removed-only id has unknown kind, not a guessed plugin', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', { bundles: [] });
+  const rows = inventory.collectProfilePlugins({
+    dshHome: home,
+    profileName: 'qt-desktop',
+    removedPlugins: ['ghost'],
+  });
+  const ghost = rows.plugins.find((p) => p.id === 'ghost');
+  assert.ok(ghost);
+  assert.equal(ghost.kind, 'unknown');
+  assert.equal(ghost.state, 'removed');
+  assert.equal(ghost.source, 'removed-only');
+});
+
+test('t100 N1b: two patch instances sharing a package stay separate rows', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['@vendor/dsh-pet'],
+    patch: "- id: pet-a\n  name: '@vendor/dsh-pet'\n- id: pet-b\n  name: '@vendor/dsh-pet'\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  assert.deepEqual(rows.plugins.map((p) => p.id), ['pet-a', 'pet-b']);
+  const a = rows.plugins[0];
+  const b = rows.plugins[1];
+  assert.equal(a.source, 'bundle+patch');
+  assert.equal(b.source, 'patch');
+  assert.equal(a.packageName, '@vendor/dsh-pet');
+  assert.equal(b.packageName, '@vendor/dsh-pet');
+  assert.equal(a.kind, 'plugin');
+  assert.equal(b.kind, 'plugin');
+});
+
+test('t100 N1c: duplicate patch declarations for one merged row produce one row', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['@vendor/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: '@vendor/dsh-pet'\n- id: dsh-pet\n  name: '@vendor/dsh-pet'\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  assert.equal(rows.plugins.length, 1);
+  assert.equal(rows.plugins[0].id, 'dsh-pet');
+  assert.equal(rows.plugins[0].source, 'bundle+patch');
 });

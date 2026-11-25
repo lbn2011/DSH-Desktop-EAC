@@ -1,20 +1,21 @@
 'use strict';
 
-// t90+t94：统一插件清单的只读数据源（跨 profile 清单方案第一步）。
+// t90+t94+t100：统一插件清单的只读数据源（跨 profile 清单方案第一步）。
 //
 // 设计裁决（t90 契约 + t94 返工 t92 F1–F8 逐条落实）：
 //   · 只读 —— 本模块只 fs.readFileSync，绝不 spawn 插件、监听端口、写任何
 //     文件、读凭据/会话/settings（removedPlugins 由调用方显式传入）；
-//   · 行身份（F1）—— 每行带 kind: 'bundle'|'plugin'：bundle=仅由包级
-//     dsh.profile.bundles 声明的行；plugin=patch 登记点里的插件实例行。
+//   · 行身份（F1）—— 每行带 kind: 'bundle'|'plugin'|'unknown'：bundle=仅由包级
+//     dsh.profile.bundles 声明的行；plugin=patch 登记点里的插件实例行；
+//     unknown=只出现在 removedPlugins 的 id，静态数据无法判断其类型。
 //     两处都声明时该行是 plugin 实例，packageName 仍保留包名；
-//   · id 归一（F2）—— id 用 canonicalBundleId 归一（t92 F2：patch id 与包名
-//     双行去重，Qt plugin.list 可直接 join）；packageName 保留未归一包名，
-//     不含路径；
-//   · 状态（F3/F4）—— state: 'enabled'|'disabled'|'unknown'|'removed'。
-//     patch 不可解析时受影响行 state='unknown'（绝不谎报 disabled:true）；
-//     explicit disabled 声明 → disabled；removedPlugins → removed（移除可见，
-//     不消失）；removed 与 patch-disabled 用 source/state 轴区分；
+//   · id 归一（F2）—— 已知 id 用 canonicalBundleId 归一；未知 scoped 包
+//     不用 scoped-<hex>，改用完整包名，避免把不同包合并成同一行。
+//     packageName 参与 patch↔bundle 合并（t100 N1）；
+//   · 状态（F3/F4/N3）—— state: 'enabled'|'disabled'|'unknown'|'missing'|'removed'。
+//     installed 轴独立记录 node_modules 存在性：false → missing（绝不声称
+//     enabled）；无法观察（无包名/lstat 失败）→ unknown。junction/符号链接存在
+//     只说明 installed=true，不证明可加载，capability 仍 unknown；
 //   · source 行级来源（F4）—— 'bundle'|'patch'|'bundle+patch'|'removed-only'；
 //   · 运行态/capability 恒 'unknown'（t92 F4：静态读取不可观测，留 schema
 //     位不猜）；
@@ -22,10 +23,12 @@
 //   · profileName 白名单（F6）—— /^[A-Za-z0-9._-]+$/ 且不得包含路径分隔符，
 //     越界显式报错（不静默跨目录读）；profile/package.json/cordis.patch.yml
 //     是符号链接时拒绝读取（符号链接可指向 profile 根之外）；
-//   · name/packageName/id 脱敏（F7）—— 路径形态的 name 只暴露 basename；
+//   · name/packageName/id 脱敏（F7/N2/N5）—— name 固定为 packageName || id；
+//     patch 的 name 只有在严格包名白名单（依赖/bundles）里才成为 packageName，
+//     脚本 basename（*.js/*.mjs/*.cjs/*.node/*.json）永远不是包名；
 //     path 形态 id 拒收；绝对路径不进返回值；
 //   · profileState —— present/missing/untrusted，缺席不再伪装成正常 native
-//     profile；profile 目录存在断言见 assertSafeProfileName；
+//     profile；调用方可先用 isSafeProfileName() 预检，collect 仍对越界显式报错；
 //   · origin 三态 —— qt-desktop → native；web-desktop → web；其它/不可读
 //     profile 一律 unknown（无可靠声明为未知，不猜）；
 //   · distributionClass 只信注入的 registry 映射，未映射/非法值 → unknown。
@@ -42,13 +45,13 @@ import { canonicalBundleId } from '../../plugin-manager-state';
 /** 允许字段的权威清单 —— 与 tests/plugin-inventory.test.mjs 的白名单同步。 */
 const ALLOWED_ROW_FIELDS = [
   'id', 'name', 'packageName', 'kind', 'origin', 'distributionClass',
-  'state', 'enabled', 'disabled', 'source', 'capability',
+  'state', 'enabled', 'disabled', 'installed', 'source', 'capability',
 ] as const;
 
 export type PluginOrigin = 'native' | 'web' | 'unknown';
 export type DistributionClass = 'builtin' | 'recommended' | 'external' | 'unknown';
-export type PluginKind = 'bundle' | 'plugin';
-export type PluginState = 'enabled' | 'disabled' | 'unknown' | 'removed';
+export type PluginKind = 'bundle' | 'plugin' | 'unknown';
+export type PluginState = 'enabled' | 'disabled' | 'unknown' | 'missing' | 'removed';
 export type PluginSource = 'bundle' | 'patch' | 'bundle+patch' | 'removed-only';
 export type ProfileState = 'present' | 'missing' | 'untrusted';
 
@@ -65,6 +68,9 @@ export interface PluginInventoryRow {
   enabled: boolean | null;
   /** 兼容字段：仅当 state=disabled 或 state=removed 时为 true。 */
   disabled: boolean;
+  /** t100 N3：node_modules/<packageName> 是否存在。true/false 是文件系统事实；
+   *  null=无包名或无法观察（不把不可观察当成已安装）。 */
+  installed: boolean | null;
   source: PluginSource;
   /** 静态读取不可观测运行能力 —— 恒 unknown，绝不猜。 */
   capability: 'unknown';
@@ -94,20 +100,24 @@ export interface CollectProfilePluginsOptions {
 
 /** F6：profile 名白名单 —— 只允许安全的单段目录名。 */
 const PROFILE_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+/** N2：脚本/清单 basename 不是 npm 包名，即使 lexically 像包名。 */
+const SCRIPT_BASENAME_PATTERN = /\.(?:js|mjs|cjs|node|json|ts|tsx|map|wasm)$/i;
 /** 插件 id / 包名共用：只允许字母数字、._- 与一个可选的 @scope/ 前缀。 */
 const PACKAGE_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
 const DISTRIBUTION_CLASSES = new Set(['builtin', 'recommended', 'external', 'unknown']);
 
+export function isSafeProfileName(profileName: unknown): boolean {
+  return typeof profileName === 'string'
+    && PROFILE_NAME_PATTERN.test(profileName)
+    && profileName !== '.'
+    && profileName !== '..'
+    && !profileName.includes('/')
+    && !profileName.includes('\\')
+    && !profileName.includes('\0');
+}
+
 function assertSafeProfileName(dshHome: string, profileName: string): void {
-  if (
-    typeof profileName !== 'string'
-    || !PROFILE_NAME_PATTERN.test(profileName)
-    || profileName === '.'
-    || profileName === '..'
-    || profileName.includes('/')
-    || profileName.includes('\\')
-    || profileName.includes('\0')
-  ) {
+  if (!isSafeProfileName(profileName)) {
     // 不回显调用方输入：它本身可能就是一条绝对路径。
     throw new Error('invalid profile name (must be a single profiles-relative segment)');
   }
@@ -117,17 +127,6 @@ function assertSafeProfileName(dshHome: string, profileName: string): void {
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error('invalid profile name (escapes the profiles root)');
   }
-}
-
-/** F7：路径形态的 name 只暴露 basename；绝不把绝对路径写进返回值。 */
-function safeDisplayName(raw: string, fallback: string): string {
-  const value = typeof raw === 'string' ? raw.trim() : '';
-  if (!value) return fallback;
-  if (isPathLike(value)) {
-    const base = path.basename(value.replace(/\\/g, '/'));
-    return base && base !== '.' && base !== '..' ? base : fallback;
-  }
-  return value;
 }
 
 function isPathLike(value: string): boolean {
@@ -152,8 +151,16 @@ function isSafeIdentifier(value: string): boolean {
     && PACKAGE_PATTERN.test(value);
 }
 
-function packageNameFrom(value: string): string | null {
-  return isSafeIdentifier(value) ? value : null;
+function packageNameFrom(value: string, knownPackages: ReadonlySet<string>): string | null {
+  if (!isSafeIdentifier(value)) return null;
+  // N2：`qt-entry-probe.js` 的 basename 也像合法标识符，但它是脚本/清单文件，
+  // 不是可安装的 npm 包。扩展名与 node_modules 路径段一律拒绝。
+  const parts = value.split('/');
+  if (parts.some((part) => part === 'node_modules')) return null;
+  if (SCRIPT_BASENAME_PATTERN.test(parts[parts.length - 1] as string)) return null;
+  // 只相信 profile 自己的声明（dependencies/optionalDependencies/bundles）；
+  // 随便编一个名字不能成为 packageName 证据。
+  return knownPackages.has(value) ? value : null;
 }
 
 function errorCode(err: unknown): string {
@@ -223,12 +230,17 @@ function profileStateOf(profileDir: string, configErrors: string[]): ProfileStat
 
 interface PatchDeclaration {
   id: string;
-  name: string;
+  /** 仅当 patch 的 name 同时出现在 package.json 依赖/bundles 中才可信。 */
+  packageName: string | null;
   disabled: boolean;
 }
 
 /** 从 patch 文本提取登记点（顶层 id 行 + insert 内层），仅记录 disabled。 */
-function readPatchDeclarations(text: string, configErrors: string[]): PatchDeclaration[] {
+function readPatchDeclarations(
+  text: string,
+  knownPackages: ReadonlySet<string>,
+  configErrors: string[],
+): PatchDeclaration[] {
   const data = parsePatchData(text);
   const out: PatchDeclaration[] = [];
   if (data === null || data === undefined) return out;
@@ -254,7 +266,9 @@ function readPatchDeclarations(text: string, configErrors: string[]): PatchDecla
       }
       out.push({
         id: rawId,
-        name: typeof row.name === 'string' ? safeDisplayName(row.name, '') : '',
+        packageName: typeof row.name === 'string'
+          ? packageNameFrom(row.name.trim(), knownPackages)
+          : null,
         disabled: row.disabled === true,
       });
     }
@@ -262,23 +276,50 @@ function readPatchDeclarations(text: string, configErrors: string[]): PatchDecla
   return out;
 }
 
-/** 读 package.json 的 dsh.profile.bundles；坏文件进 configErrors（F5）。 */
-function readProfileBundles(profileDir: string, configErrors: string[]): string[] {
+interface ProfileManifest {
+  bundles: string[];
+  /** dependencies/optionalDependencies 的键；用于验证 patch name 的包身份。 */
+  packages: Set<string>;
+}
+
+/** 读 package.json 的 dsh.profile.bundles 与包依赖；坏文件进 configErrors（F5）。 */
+function readProfileManifest(profileDir: string, configErrors: string[]): ProfileManifest {
+  const empty: ProfileManifest = { bundles: [], packages: new Set() };
   const read = readInsideProfile(profileDir, 'package.json', configErrors);
-  if (read.missing || read.unsafe || read.text === null) return [];
+  if (read.missing || read.unsafe || read.text === null) return empty;
   let manifest: unknown;
   try {
     manifest = JSON.parse(read.text);
   } catch (err) {
     configErrors.push(`package.json unparseable (${errorCode(err)})`);
-    return [];
+    return empty;
   }
-  const root = manifest as { dsh?: { profile?: { bundles?: unknown } } } | null;
-  const value = root?.dsh?.profile?.bundles;
-  if (value === undefined) return [];
+  const root = manifest as {
+    dependencies?: unknown;
+    optionalDependencies?: unknown;
+    dsh?: { profile?: { bundles?: unknown } };
+  } | null;
+  if (!root || typeof root !== 'object') {
+    configErrors.push('package.json: root is not an object');
+    return empty;
+  }
+  const packages = new Set<string>();
+  for (const key of ['dependencies', 'optionalDependencies'] as const) {
+    const deps = root[key];
+    if (deps === undefined || deps === null) continue;
+    if (typeof deps !== 'object' || Array.isArray(deps)) {
+      configErrors.push(`package.json: ${key} is not an object`);
+      continue;
+    }
+    for (const name of Object.keys(deps as Record<string, unknown>)) {
+      if (isSafeIdentifier(name)) packages.add(name);
+    }
+  }
+  const value = root.dsh?.profile?.bundles;
+  if (value === undefined) return { bundles: [], packages };
   if (!Array.isArray(value)) {
     configErrors.push('package.json: dsh.profile.bundles is not an array');
-    return [];
+    return { bundles: [], packages };
   }
   const bundles: string[] = [];
   for (const name of value) {
@@ -289,7 +330,22 @@ function readProfileBundles(profileDir: string, configErrors: string[]): string[
     }
     bundles.push(name);
   }
-  return bundles;
+  return { bundles, packages };
+}
+
+/** N3：只 lstat node_modules 下的包路径，不读取链接目标内容。 */
+function installedFor(profileDir: string, packageName: string): boolean | null {
+  const parts = packageName.split('/');
+  const target = path.join(profileDir, 'node_modules', ...parts);
+  try {
+    fs.lstatSync(target);
+    // 存在即 installed=true。symbolic link/junction 也只证明存在，
+    // 不证明可加载；capability 仍为 unknown。
+    return true;
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return false;
+    return null;
+  }
 }
 
 /** 缺省分级来自生成的同步台账；台账缺失时安全退化为全部 unknown（F9）。 */
@@ -340,6 +396,12 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
   const origin = originFor(o.profileName);
   const classes = o.distributionClasses || defaultDistributionClasses();
 
+  // 先读包清单：patch 的 name 只有在 dependencies/optionalDependencies/
+  // bundles 里有出处时才算 packageName（N2），不能凭 display name 认包。
+  const manifest = readProfileManifest(profileDir, configErrors);
+  const bundles = manifest.bundles;
+  const knownPackages = new Set<string>([...manifest.packages, ...bundles]);
+
   let declarations: PatchDeclaration[] = [];
   let parseError: string | null = null;
   let patchReliable = true;
@@ -350,7 +412,7 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
       patchReliable = false;
     } else {
       try {
-        declarations = readPatchDeclarations(patchRead.text, configErrors);
+        declarations = readPatchDeclarations(patchRead.text, knownPackages, configErrors);
       } catch (err) {
         parseError = String((err as Error)?.message || err);
         configErrors.push(`cordis.patch.yml: ${parseError}`);
@@ -359,28 +421,36 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
     }
   }
 
-  const bundles = readProfileBundles(profileDir, configErrors);
-
-  // F2：patch 声明先按 canonical id 归一登记；同名包/实例行随后合并。
+  // N1：行身份 = canonical id；packageName 另建索引，用来把 scoped 包声明
+  // 与可可靠映射的 patch 实例合并为同一行，同时不合并不同的 scoped 包。
   interface Row {
     id: string;
     packageName: string | null;
-    name: string;
     fromBundle: boolean;
     fromPatch: boolean;
     fromRemoved: boolean;
-    patchDisabled: boolean | null; // null = patch 不可靠，未知
+    patchDisabled: boolean | null;
   }
   const rows = new Map<string, Row>();
+  const byPackage = new Map<string, Row>();
 
-  const rowFor = (rawName: string): Row => {
-    const canonical = canonicalBundleId(rawName);
+  const rowFor = (rawId: string, packageName: string | null, kind: 'bundle' | 'patch' | 'removed'): Row => {
+    const canonical = canonicalBundleId(rawId);
     let row = rows.get(canonical);
+    if (!row && packageName) {
+      const candidate = byPackage.get(packageName);
+      // bundle 可认领同包行；patch 只认领尚未被 patch 认领的 bundle 行。
+      // 同一包下两个不同 patch 实例保持两行（“不同 plugin 实例”不被吞掉）。
+      if (candidate && (kind === 'bundle' || (candidate.fromBundle && !candidate.fromPatch))) {
+        row = candidate;
+      }
+    }
     if (!row) {
+      // 未知 scoped 包的 canonical 是 scoped-<hex>；它不能当对外 id。
+      // 有可信包名时用包名，否则保留原始 id（已是安全标识符）。
       row = {
-        id: canonical,
+        id: canonical.startsWith('scoped-') ? (packageName || rawId) : canonical,
         packageName: null,
-        name: '',
         fromBundle: false,
         fromPatch: false,
         fromRemoved: false,
@@ -388,22 +458,31 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
       };
       rows.set(canonical, row);
     }
+    if (packageName && !row.packageName) {
+      row.packageName = packageName;
+      if (!byPackage.has(packageName)) byPackage.set(packageName, row);
+    }
+    if (kind === 'patch' && !canonical.startsWith('scoped-')) {
+      // 包级行（可能以完整 scoped 包名为 id）被短 patch id 认领后，
+      // 对外 id 用短 canonical，与无 bundle 的 profile 保持一致（N1/N5）。
+      row.id = canonical;
+      // 同 canonical 的后续 patch/removed 声明必须找到这一行，不能新建重复行。
+      if (!rows.has(canonical)) rows.set(canonical, row);
+    }
     return row;
   };
 
-  for (const d of declarations) {
-    const row = rowFor(d.id);
-    row.fromPatch = true;
-    if (!row.name) row.name = safeDisplayName(d.name, row.id);
-    row.packageName = row.packageName || packageNameFrom(d.name);
-    row.patchDisabled = d.disabled;
-  }
+  // bundle 先建行，patch 再认领：这样同包多 patch 实例可判断“已被认领”。
   for (const name of bundles) {
-    const row = rowFor(name);
+    const row = rowFor(name, name, 'bundle');
     row.fromBundle = true;
-    // 包名是更稳定的对外标识：bundle 声明出现时以它为准（F2 语义）。
     row.packageName = name;
-    if (!row.name) row.name = safeDisplayName(name, row.id);
+    if (!byPackage.has(name)) byPackage.set(name, row);
+  }
+  for (const d of declarations) {
+    const row = rowFor(d.id, d.packageName, 'patch');
+    row.fromPatch = true;
+    if (d.disabled) row.patchDisabled = true;
   }
   const removed = new Set<string>();
   if (o.removedPlugins) {
@@ -412,28 +491,39 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
         configErrors.push('removed plugin id rejected (not a valid plugin identifier)');
         continue;
       }
-      if (removed.has(rawId)) continue;
-      removed.add(rawId);
-      const row = rowFor(rawId);
-      row.fromRemoved = true;
+      const canonical = canonicalBundleId(rawId);
+      if (removed.has(canonical)) continue;
+      removed.add(canonical);
+      rowFor(rawId, null, 'removed').fromRemoved = true;
     }
   }
 
   const byId = new Map<string, PluginInventoryRow>();
-  for (const row of rows.values()) {
-    // F3/F4b：removed 优先（移除语义盖过 bundle/patch 声明）；patch 不可靠时
-    // 凡 bundle/patch 行 state=unknown —— 读不到 insert 禁用行，绝不谎报。
+  for (const row of new Set(rows.values())) {
+    // N3：node_modules 存在性只证明 installed；false → missing，不能 enabled。
+    const installed = row.packageName ? installedFor(profileDir, row.packageName) : null;
     let state: PluginState;
     let enabled: boolean | null;
     if (row.fromRemoved) {
       state = 'removed';
       enabled = false;
-    } else if (!patchReliable) {
+    } else if (!patchReliable && row.fromPatch) {
+      // N4：坏 patch 只影响依赖 patch 状态的行；bundle-only 行不受污染。
       state = 'unknown';
       enabled = null;
     } else if (row.patchDisabled === true) {
       state = 'disabled';
       enabled = false;
+    } else if (row.packageName !== null && installed === false) {
+      state = 'missing';
+      enabled = null;
+    } else if (row.packageName !== null && installed === null) {
+      state = 'unknown';
+      enabled = null;
+    } else if (row.packageName === null) {
+      // 没有可信包名就无法观察安装；不能凭配置声明冒充 enabled。
+      state = 'unknown';
+      enabled = null;
     } else {
       state = 'enabled';
       enabled = true;
@@ -445,15 +535,16 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
     else if (row.fromPatch) source = 'patch';
     else source = 'removed-only';
 
-    // 仅由包级 bundle 声明、没有对应 patch 实例行时才是 kind=bundle；
-    // bundle+patch（同一插件同时由包与实例声明）是 plugin 实例行。
-    const kind: PluginKind = row.fromBundle && !row.fromPatch && !row.fromRemoved
-      ? 'bundle'
-      : 'plugin';
+    // N7：只出现在 removedPlugins 的 id 无从判断是 bundle 还是 plugin。
+    const kind: PluginKind = row.fromRemoved && !row.fromBundle && !row.fromPatch
+      ? 'unknown'
+      : (row.fromBundle && !row.fromPatch ? 'bundle' : 'plugin');
 
     const out: PluginInventoryRow = {
       id: row.id,
-      name: row.name || row.id,
+      // N5：对外 name 一律由 packageName 或 id 派生，保证跨 profile 一致，
+      // 也不会把 patch 的 display name / 路径带出去。
+      name: row.packageName || row.id,
       packageName: row.packageName,
       kind,
       origin,
@@ -461,6 +552,7 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
       state,
       enabled,
       disabled: state === 'disabled' || state === 'removed',
+      installed,
       source,
       capability: 'unknown',
     };
