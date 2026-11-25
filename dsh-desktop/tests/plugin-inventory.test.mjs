@@ -50,9 +50,18 @@ function tempHome() {
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
 const SCRIPT_NAME = /\.(?:js|mjs|cjs|node|json)$/i;
 
-function installPackage(dir, name) {
+function installPackage(dir, name, { manifest = true } = {}) {
   const parts = name.split('/');
-  fs.mkdirSync(path.join(dir, 'node_modules', ...parts), { recursive: true });
+  const pkgDir = path.join(dir, 'node_modules', ...parts);
+  fs.mkdirSync(pkgDir, { recursive: true });
+  // t104 R3：默认夹具是“看起来像 npm 包”的安装，便于验证 enabled 的正常路径；
+  // 空目录/缺 package.json 的形状由专门用例显式构造。
+  if (manifest) {
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({
+      name,
+      version: '0.0.0-fixture',
+    }) + '\n');
+  }
 }
 
 function writeProfile(home, name, { patch, bundles, deps, omitInstall = false, notInstalled = [], autoDeps = true }) {
@@ -122,7 +131,7 @@ test('qt-desktop profile rows are marked native and read disabled from the patch
   assert.equal(market.disabled, false);
   // 允许字段白名单：不允许出现路径/config/凭据等字段。
   const allowed = new Set(['id', 'name', 'packageName', 'kind', 'origin', 'distributionClass',
-    'state', 'enabled', 'disabled', 'installed', 'source', 'capability']);
+    'state', 'enabled', 'disabled', 'installed', 'manifestPresent', 'source', 'capability']);
   for (const row of rows.plugins) {
     for (const key of Object.keys(row)) {
       assert.ok(allowed.has(key), 'unexpected field ' + key + ' on row ' + row.id);
@@ -649,4 +658,167 @@ test('t100 N1c: duplicate patch declarations for one merged row produce one row'
   assert.equal(rows.plugins.length, 1);
   assert.equal(rows.plugins[0].id, 'dsh-pet');
   assert.equal(rows.plugins[0].source, 'bundle+patch');
+});
+
+test('t104 R1 C: two scopes sharing one short entry id stay distinct packages', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['@a/dsh-pet', '@b/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: '@a/dsh-pet'\n- id: dsh-pet\n  name: '@b/dsh-pet'\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const a = rows.plugins.find((p) => p.packageName === '@a/dsh-pet');
+  const b = rows.plugins.find((p) => p.packageName === '@b/dsh-pet');
+  assert.ok(a && b, 'both scoped packages surface');
+  assert.notEqual(a.id, b.id, 'short canonical cannot be shared by two packages');
+  assert.equal(a.id, 'dsh-pet');
+  assert.equal(b.id, '@b/dsh-pet', 'second package falls back to its full name');
+  assert.equal(a.source, 'bundle+patch');
+  assert.equal(b.source, 'bundle+patch');
+  assert.equal(a.state, 'enabled');
+  assert.equal(b.state, 'enabled');
+  assert.equal(rows.plugins.length, 2);
+  assert.ok(rows.configErrors.includes('同一 entry id 被多个包声明'), 'collision is reported');
+});
+
+test('t104 R1 C2: disabled applies only to the package that declared it', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['@a/dsh-pet', '@b/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: '@a/dsh-pet'\n- id: dsh-pet\n  name: '@b/dsh-pet'\n  disabled: true\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const a = rows.plugins.find((p) => p.packageName === '@a/dsh-pet');
+  const b = rows.plugins.find((p) => p.packageName === '@b/dsh-pet');
+  assert.ok(a && b);
+  assert.equal(a.state, 'enabled');
+  assert.equal(a.disabled, false);
+  assert.equal(b.state, 'disabled');
+  assert.equal(b.disabled, true);
+  assert.equal(b.id, '@b/dsh-pet');
+});
+
+test('t104 R1 C2 reversed: patch order cannot move disabled onto the other package', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['@a/dsh-pet', '@b/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: '@b/dsh-pet'\n  disabled: true\n- id: dsh-pet\n  name: '@a/dsh-pet'\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const a = rows.plugins.find((p) => p.packageName === '@a/dsh-pet');
+  const b = rows.plugins.find((p) => p.packageName === '@b/dsh-pet');
+  assert.ok(a && b);
+  assert.equal(a.state, 'enabled');
+  assert.equal(a.disabled, false);
+  assert.equal(b.state, 'disabled');
+  assert.equal(b.disabled, true);
+  assert.equal(b.id, 'dsh-pet', 'first claimant keeps the short id');
+  assert.equal(a.id, '@a/dsh-pet');
+});
+
+test('t104 R1 O: unscoped and scoped packages sharing one short id stay distinct', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['dsh-pet', '@vendor/dsh-pet'],
+    patch: "- id: dsh-pet\n- id: dsh-pet\n  name: '@vendor/dsh-pet'\n  disabled: true\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const plain = rows.plugins.find((p) => p.packageName === 'dsh-pet');
+  const scoped = rows.plugins.find((p) => p.packageName === '@vendor/dsh-pet');
+  assert.ok(plain && scoped);
+  assert.equal(plain.state, 'enabled');
+  assert.equal(plain.disabled, false);
+  assert.equal(scoped.state, 'disabled');
+  assert.equal(scoped.disabled, true);
+  assert.equal(plain.id, 'dsh-pet');
+  assert.equal(scoped.id, '@vendor/dsh-pet');
+  assert.equal(rows.plugins.length, 2);
+});
+
+test('t104 R1 O reversed: scoped-declared disabled does not reach the unscoped row', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['dsh-pet', '@vendor/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: '@vendor/dsh-pet'\n  disabled: true\n- id: dsh-pet\n",
+  });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const plain = rows.plugins.find((p) => p.packageName === 'dsh-pet');
+  const scoped = rows.plugins.find((p) => p.packageName === '@vendor/dsh-pet');
+  assert.ok(plain && scoped);
+  assert.equal(plain.state, 'enabled');
+  assert.equal(plain.disabled, false);
+  assert.equal(scoped.state, 'disabled');
+  assert.equal(scoped.disabled, true);
+  // 无 scope 的 bundle 先占住短 canonical；scoped 声明退化为完整包名。
+  assert.equal(plain.id, 'dsh-pet');
+  assert.equal(scoped.id, '@vendor/dsh-pet');
+});
+
+test('t104 removed full package name only removes that package, not its short-id twin', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['dsh-pet', '@vendor/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: 'dsh-pet'\n- id: dsh-pet\n  name: '@vendor/dsh-pet'\n",
+  });
+  const rows = inventory.collectProfilePlugins({
+    dshHome: home,
+    profileName: 'qt-desktop',
+    removedPlugins: ['dsh-pet'],
+  });
+  const plain = rows.plugins.find((p) => p.packageName === 'dsh-pet');
+  const scoped = rows.plugins.find((p) => p.packageName === '@vendor/dsh-pet');
+  assert.ok(plain && scoped);
+  assert.equal(plain.state, 'removed');
+  assert.equal(scoped.state, 'enabled', 'the scoped twin is untouched');
+  assert.equal(scoped.disabled, false);
+});
+
+test('t104 removed scoped name only removes that package, not the unscoped twin', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['dsh-pet', '@vendor/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: 'dsh-pet'\n- id: dsh-pet\n  name: '@vendor/dsh-pet'\n",
+  });
+  const rows = inventory.collectProfilePlugins({
+    dshHome: home,
+    profileName: 'qt-desktop',
+    removedPlugins: ['@vendor/dsh-pet'],
+  });
+  const plain = rows.plugins.find((p) => p.packageName === 'dsh-pet');
+  const scoped = rows.plugins.find((p) => p.packageName === '@vendor/dsh-pet');
+  assert.ok(plain && scoped);
+  assert.equal(plain.state, 'enabled');
+  assert.equal(scoped.state, 'removed');
+  assert.equal(plain.disabled, false);
+});
+
+test('t104 removed short id shared by two scopes is ambiguous, never guessed', () => {
+  const home = tempHome();
+  writeProfile(home, 'qt-desktop', {
+    bundles: ['@a/dsh-pet', '@b/dsh-pet'],
+    patch: "- id: dsh-pet\n  name: '@a/dsh-pet'\n- id: dsh-pet\n  name: '@b/dsh-pet'\n",
+  });
+  const rows = inventory.collectProfilePlugins({
+    dshHome: home,
+    profileName: 'qt-desktop',
+    removedPlugins: ['dsh-pet'],
+  });
+  assert.equal(rows.plugins.length, 2);
+  assert.ok(rows.plugins.every((p) => p.state === 'enabled'), 'neither package is guessed as removed');
+  assert.ok(rows.configErrors.includes('removed plugin id is ambiguous across packages'));
+  assert.ok(!JSON.stringify(rows).includes('/tmp/'), 'config errors do not leak fixture paths');
+});
+
+test('t104 R3: a directory without package.json is installed-but-not-enabled', () => {
+  const home = tempHome();
+  const dir = writeProfile(home, 'qt-desktop', { bundles: ['dsh-empty'], omitInstall: true });
+  fs.mkdirSync(path.join(dir, 'node_modules', 'dsh-empty'), { recursive: true });
+  const rows = inventory.collectProfilePlugins({ dshHome: home, profileName: 'qt-desktop' });
+  const empty = rows.plugins.find((p) => p.id === 'dsh-empty');
+  assert.ok(empty);
+  assert.equal(empty.installed, true);
+  assert.equal(empty.manifestPresent, false);
+  assert.equal(empty.enabled, null);
+  assert.equal(empty.state, 'unknown');
+  assert.equal(empty.capability, 'unknown');
 });

@@ -45,7 +45,7 @@ import { canonicalBundleId } from '../../plugin-manager-state';
 /** 允许字段的权威清单 —— 与 tests/plugin-inventory.test.mjs 的白名单同步。 */
 const ALLOWED_ROW_FIELDS = [
   'id', 'name', 'packageName', 'kind', 'origin', 'distributionClass',
-  'state', 'enabled', 'disabled', 'installed', 'source', 'capability',
+  'state', 'enabled', 'disabled', 'installed', 'manifestPresent', 'source', 'capability',
 ] as const;
 
 export type PluginOrigin = 'native' | 'web' | 'unknown';
@@ -64,13 +64,18 @@ export interface PluginInventoryRow {
   origin: PluginOrigin;
   distributionClass: DistributionClass;
   state: PluginState;
-  /** true=显式可用声明；null=不可观测（unknown）；false=显式禁用/移除。 */
+  /** true 仅表示「已声明 + 包目录存在 + package.json 存在」；不表示可加载、
+   *  可运行或能力可用。null=不可观测/证据不足；false=显式禁用/移除。 */
   enabled: boolean | null;
   /** 兼容字段：仅当 state=disabled 或 state=removed 时为 true。 */
   disabled: boolean;
-  /** t100 N3：node_modules/<packageName> 是否存在。true/false 是文件系统事实；
-   *  null=无包名或无法观察（不把不可观察当成已安装）。 */
+  /** t100 N3：node_modules/<packageName> 目录项是否存在（只 lstat，不读链接
+   *  目标内容）。true/false 是文件系统事实；null=无包名或无法观察。 */
   installed: boolean | null;
+  /** t104 R3：node_modules/<packageName>/package.json 是否存在（只 lstat，
+   *  不读内容）。false 说明目录存在但不像可加载的 npm 包；null=无包名/
+   *  无法观察。它仍不是可加载性或能力证明。 */
+  manifestPresent: boolean | null;
   source: PluginSource;
   /** 静态读取不可观测运行能力 —— 恒 unknown，绝不猜。 */
   capability: 'unknown';
@@ -348,6 +353,20 @@ function installedFor(profileDir: string, packageName: string): boolean | null {
   }
 }
 
+/** R3：只 lstat 包目录下的 package.json，不读取其内容。
+ *  它只能把「目录项存在」收紧为「看起来像 npm 包」，仍不证明可加载。 */
+function manifestPresentFor(profileDir: string, packageName: string): boolean | null {
+  const parts = packageName.split('/');
+  const manifest = path.join(profileDir, 'node_modules', ...parts, 'package.json');
+  try {
+    fs.lstatSync(manifest);
+    return true;
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return false;
+    return null;
+  }
+}
+
 /** 缺省分级来自生成的同步台账；台账缺失时安全退化为全部 unknown（F9）。 */
 function defaultDistributionClasses(): Record<string, string> {
   try {
@@ -421,8 +440,8 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
     }
   }
 
-  // N1：行身份 = canonical id；packageName 另建索引，用来把 scoped 包声明
-  // 与可可靠映射的 patch 实例合并为同一行，同时不合并不同的 scoped 包。
+  // t104 R1：行身份 = canonical id + packageName。短 entry id 可以被不同包
+  // 复用；命中 canonical 行但包名不同时必须分行，输出 id 再退化为完整包名。
   interface Row {
     id: string;
     packageName: string | null;
@@ -433,10 +452,30 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
   }
   const rows = new Map<string, Row>();
   const byPackage = new Map<string, Row>();
+  const idOwner = new Map<string, Row>();
+  const entryIdOwners = new Map<string, Set<string>>();
+  const conflictMessage = '同一 entry id 被多个包声明';
+  const ambiguousRemovedMessage = 'removed plugin id is ambiguous across packages';
+
+  const noteEntryConflict = (canonical: string, a: string, b: string): void => {
+    let owners = entryIdOwners.get(canonical);
+    if (!owners) {
+      owners = new Set<string>();
+      entryIdOwners.set(canonical, owners);
+    }
+    owners.add(a);
+    owners.add(b);
+    if (!configErrors.includes(conflictMessage)) configErrors.push(conflictMessage);
+  };
 
   const rowFor = (rawId: string, packageName: string | null, kind: 'bundle' | 'patch' | 'removed'): Row => {
     const canonical = canonicalBundleId(rawId);
     let row = rows.get(canonical);
+    // R1：同一个短 id 被不同包声明时，不能把后一个包的状态/禁用写到前一行。
+    if (row && packageName && row.packageName && row.packageName !== packageName) {
+      noteEntryConflict(canonical, row.packageName, packageName);
+      row = undefined;
+    }
     if (!row && packageName) {
       const candidate = byPackage.get(packageName);
       // bundle 可认领同包行；patch 只认领尚未被 patch 认领的 bundle 行。
@@ -447,28 +486,44 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
     }
     if (!row) {
       // 未知 scoped 包的 canonical 是 scoped-<hex>；它不能当对外 id。
-      // 有可信包名时用包名，否则保留原始 id（已是安全标识符）。
+      // 有可信包名时用包名；短 canonical 已被别的包占用时也用完整包名。
+      const preferredId = canonical.startsWith('scoped-')
+        ? (packageName || rawId)
+        : canonical;
       row = {
-        id: canonical.startsWith('scoped-') ? (packageName || rawId) : canonical,
+        id: preferredId,
         packageName: null,
         fromBundle: false,
         fromPatch: false,
         fromRemoved: false,
         patchDisabled: null,
       };
-      rows.set(canonical, row);
+      // 只登记未被别的包占用的 canonical；冲突包的 canonical 仍可指向自己，
+      // 这样按完整包名移除/查询时不会串到第一个包。
+      const packageCanonical = packageName ? canonicalBundleId(packageName) : canonical;
+      if (!rows.has(canonical)) rows.set(canonical, row);
+      if (!rows.has(packageCanonical)) rows.set(packageCanonical, row);
     }
     if (packageName && !row.packageName) {
       row.packageName = packageName;
       if (!byPackage.has(packageName)) byPackage.set(packageName, row);
     }
     if (kind === 'patch' && !canonical.startsWith('scoped-')) {
-      // 包级行（可能以完整 scoped 包名为 id）被短 patch id 认领后，
-      // 对外 id 用短 canonical，与无 bundle 的 profile 保持一致（N1/N5）。
-      row.id = canonical;
+      const canonicalOwner = rows.get(canonical);
+      if (!canonicalOwner || canonicalOwner === row) {
+        // 包级行（可能以完整 scoped 包名为 id）被短 patch id 认领后，
+        // 对外 id 用短 canonical，与无 bundle 的 profile 保持一致（N1/N5）。
+        row.id = canonical;
+        idOwner.set(canonical, row);
+      } else if (row.packageName && !idOwner.has(row.packageName)) {
+        // 短 canonical 已属于另一个包：退化为完整包名，不靠后续 byId 覆盖。
+        row.id = row.packageName;
+        idOwner.set(row.packageName, row);
+      }
       // 同 canonical 的后续 patch/removed 声明必须找到这一行，不能新建重复行。
       if (!rows.has(canonical)) rows.set(canonical, row);
     }
+    if (!idOwner.has(row.id)) idOwner.set(row.id, row);
     return row;
   };
 
@@ -492,16 +547,32 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
         continue;
       }
       const canonical = canonicalBundleId(rawId);
-      if (removed.has(canonical)) continue;
-      removed.add(canonical);
-      rowFor(rawId, null, 'removed').fromRemoved = true;
+      const packageRow = byPackage.get(rawId);
+      const owners = entryIdOwners.get(canonical);
+      // R1/removed：短 id 同时属于多个包时不能猜归属；完整包名仍可精确命中。
+      if (!packageRow && owners && owners.size > 1) {
+        if (!configErrors.includes(ambiguousRemovedMessage)) {
+          configErrors.push(ambiguousRemovedMessage);
+        }
+        continue;
+      }
+      const row = packageRow || rows.get(canonical) || rowFor(rawId, null, 'removed');
+      const key = row.id;
+      if (removed.has(key)) continue;
+      removed.add(key);
+      row.fromRemoved = true;
     }
   }
 
-  const byId = new Map<string, PluginInventoryRow>();
+  const plugins: PluginInventoryRow[] = [];
+  const usedIds = new Set<string>();
   for (const row of new Set(rows.values())) {
-    // N3：node_modules 存在性只证明 installed；false → missing，不能 enabled。
+    // N3：node_modules 目录存在只证明 installed；R3 再 lstat package.json，
+    // 只把证据收紧到“看起来像 npm 包”，仍不证明可加载/可运行。
     const installed = row.packageName ? installedFor(profileDir, row.packageName) : null;
+    const manifestPresent = row.packageName
+      ? manifestPresentFor(profileDir, row.packageName)
+      : null;
     let state: PluginState;
     let enabled: boolean | null;
     if (row.fromRemoved) {
@@ -517,7 +588,9 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
     } else if (row.packageName !== null && installed === false) {
       state = 'missing';
       enabled = null;
-    } else if (row.packageName !== null && installed === null) {
+    } else if (row.packageName !== null && (installed === null || manifestPresent !== true)) {
+      // 目录存在但没有 package.json（或无法观察）时不能声称 enabled；
+      // 状态保留 unknown，配合 manifestPresent=false 让视图说明证据不足。
       state = 'unknown';
       enabled = null;
     } else if (row.packageName === null) {
@@ -540,27 +613,44 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
       ? 'unknown'
       : (row.fromBundle && !row.fromPatch ? 'bundle' : 'plugin');
 
+    // R1：输出 id 必须唯一；短 canonical 已被其他包占用时退化为完整包名，
+    // 绝不靠 Map.set 覆盖前人。
+    let id = row.id;
+    if (usedIds.has(id)) {
+      const fallback = row.packageName;
+      if (fallback && !usedIds.has(fallback)) {
+        id = fallback;
+      } else {
+        let suffix = 2;
+        while (usedIds.has(`${id}~${suffix}`)) suffix += 1;
+        id = `${id}~${suffix}`;
+      }
+      if (!configErrors.includes(conflictMessage)) configErrors.push(conflictMessage);
+    }
+    usedIds.add(id);
+
     const out: PluginInventoryRow = {
-      id: row.id,
+      id,
       // N5：对外 name 一律由 packageName 或 id 派生，保证跨 profile 一致，
       // 也不会把 patch 的 display name / 路径带出去。
-      name: row.packageName || row.id,
+      name: row.packageName || id,
       packageName: row.packageName,
       kind,
       origin,
-      distributionClass: distributionClassOf(classes, row.id, row.packageName),
+      distributionClass: distributionClassOf(classes, id, row.packageName),
       state,
       enabled,
       disabled: state === 'disabled' || state === 'removed',
       installed,
+      manifestPresent,
       source,
       capability: 'unknown',
     };
-    byId.set(row.id, out);
+    plugins.push(out);
   }
 
   // 字段白名单最终防线：即使后续维护者往 row 里加字段，也不允许泄漏。
-  const plugins = Array.from(byId.values()).map((row) => {
+  const cleaned = plugins.map((row) => {
     const clean: Record<string, unknown> = {};
     for (const key of Object.keys(row)) {
       if ((ALLOWED_ROW_FIELDS as readonly string[]).includes(key)) {
@@ -570,5 +660,5 @@ export function collectProfilePlugins(o: CollectProfilePluginsOptions): PluginIn
     return clean as unknown as PluginInventoryRow;
   }).sort((a, b) => a.id.localeCompare(b.id));
 
-  return { profileName: o.profileName, origin, profileState, plugins, parseError, configErrors };
+  return { profileName: o.profileName, origin, profileState, plugins: cleaned, parseError, configErrors };
 }
