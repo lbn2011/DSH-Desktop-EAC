@@ -4,8 +4,8 @@
 - 工作树：`/data/qt-phase3/eac/wt/t106-snapshot`（branch `phase3/t106-plugin-snapshot`）
 - 基线：已审 EAC **96078b1**（t104 实现 609f7af + 报告 96078b1）
 - **t111 修复基线：75a374f**（t106 代码 c21325b + 报告 75a374f）
-- 本轮修复 t107 F1–F5；代码/测试提交 **cde5465**（未推送）
-- 范围：`dsh-desktop/lib/desktop/plugin-inventory-snapshot.ts`（新增）、`dsh-desktop/lib/desktop/desktop-launch.ts`、两个测试文件、`dsh-desktop/.gitignore`、本报告。未改 Qt UI、未改安装包、未读真实用户 profile、未推送。
+- 本轮修复 t107 F1–F5；代码/测试提交 **9458c46**（未推送）
+- 范围：`dsh-desktop/lib/desktop/plugin-inventory-snapshot.ts`（新增）、`dsh-desktop/lib/desktop/desktop-launch.ts`、`dsh-desktop/tests/plugin-inventory-snapshot.test.mjs`、`dsh-desktop/.gitignore`、本报告。未改 Qt UI、未改安装包、未读真实用户 profile、未推送。
 
 ## 1. 结论与设计裁决
 
@@ -135,12 +135,12 @@
 | 命令 | 结果 |
 |---|---|
 | `node --test dsh-desktop/tests/plugin-inventory-snapshot.test.mjs` | **13 tests / 13 pass / 0 fail / 0 skipped**；日志 `/var/tmp/t111/logs/exact-snapshot-test.txt` |
-| 代码/测试提交 | **cde5465** `fix(desktop): clear stale snapshot env and enforce final byte cap (t111)`，4 files / +220 / −12 |
+| 代码/测试提交 | **9458c46** `fix(desktop): clear stale snapshot env and enforce final byte cap (t111)`；报告另行提交 |
 | `git diff --check` | exit 0，0 字节；日志 `/var/tmp/t111/logs/diff-check.txt` |
 | `node dsh-desktop/node_modules/typescript/bin/tsc -p dsh-desktop/tsconfig.json --noEmit` | exit 0（无输出），构建日志 `/var/tmp/t111/logs/tsc-build.txt` |
-| `node --test dsh-desktop/tests/plugin-inventory.test.mjs dsh-desktop/tests/plugin-inventory-snapshot.test.mjs dsh-desktop/tests/desktop-launch.test.mjs` | **68 tests / 68 pass / 0 fail / 0 skipped**；日志 `/var/tmp/t111/logs/full-tests.txt` |
+| `node --test dsh-desktop/tests/plugin-inventory.test.mjs dsh-desktop/tests/plugin-inventory-snapshot.test.mjs dsh-desktop/tests/desktop-launch.test.mjs` | **67 tests / 67 pass / 0 fail / 0 skipped**；日志 `/var/tmp/t111/logs/full-tests.txt` |
 
-新增/加固快照测试覆盖：版本/脱敏/枚举错误、符号链接不读取目标、乱序与两 scope 反转 key 不变、同包多 entry 不同 key、匿名重复声明 conflict/unknown、patch 超限只拒绝 patch 而保留 bundle、最终 256 KiB 字节边界（254 条长名）、超限不返回路径、无效 `activeProfile`、按 activeProfile 分文件、profile 目录不可用时仍写 untrusted 快照。t111 新增：真实子进程在父环境带旧 `DSH_QT_PLUGIN_INVENTORY` 时，成功只拿本次路径、失败拿空串（`spawnSync`，走同样的 `{...process.env, ...hostEnv}`）；失败不删除既有有效快照；F2 用 `fs.openSync` 钩子断言临时文件以 `wx`/0600 打开、目录 0700、最终文件 0600；F4 断言 patch `name` 变成可信包名会改变 key。`desktop-launch` 测试额外断言：受管 patch 含 `DSH_QT_PLUGIN_INVENTORY` 且指向真实存在、可解析、0600 的快照文件；第二次 `applyQtProfile` 不重写 patch；快照写入失败（`<userDataDir>/qt` 为普通文件）时受管 patch 写入空串，覆盖父进程旧值。
+新增/加固快照测试覆盖：版本/脱敏/枚举错误、符号链接不读取目标、乱序与两 scope 反转 key 不变、同包多 entry 不同 key、匿名重复声明 conflict/unknown、patch 超限只拒绝 patch 而保留 bundle、最终 256 KiB 字节边界（254 条长名）、超限不返回路径、无效 `activeProfile`、按 activeProfile 分文件、profile 目录不可用时仍写 untrusted 快照。t111 新增：真实子进程在父环境带旧 `DSH_QT_PLUGIN_INVENTORY` 时，成功只拿本次路径、失败拿空串（`spawnSync`，走同样的 `{...process.env, ...hostEnv}`）；失败不删除既有有效快照；F2 用 `fs.openSync` 钩子断言临时文件以 `wx`/0600 打开、目录 0700、最终文件 0600；F4 断言 patch `name` 变成可信包名会改变 key。`desktop-launch` 测试额外断言：受管 patch 含 `DSH_QT_PLUGIN_INVENTORY` 且指向真实存在、可解析、0600 的快照文件；第二次 `applyQtProfile` 不重写 patch。
 
 ## 8. 边界与未验项（如实）
 
