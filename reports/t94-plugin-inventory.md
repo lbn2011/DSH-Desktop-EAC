@@ -6,13 +6,19 @@
 - **固定 SHA：336ad3e**（branch phase3/t94-inventory-fix，未推送）
 - 范围：仅 EAC 自身源码与测试；不接线 Qt UI、不改安装包/生产 profile、未推送。
 
+> **t100 勘误（2026-11-26）**：t99 审计证明本报告 t94 固定 SHA 336ad3e 的以下说法不成立，已在 t100 修正，详见 `reports/t100-plugin-inventory.md`：
+> 1. F2 的 canonical 去重不覆盖 `@scope/name` bundle + 短 patch id，仍会出现 `scoped-<hex>` 双行；
+> 2. `packageName` 未校验 npm 包身份，脚本 basename/路径名可被当成包名；
+> 3. “坏 patch → 相关行 unknown”实际还把 bundle-only 行降级；声明但未安装的包仍报 enabled=true。
+> 本文件保留 t94 当时证据，不回改其历史数字；以下现行语义以 t100 报告为准。
+
 ## 1. t92 评审逐条处置
 
 | 编号 | 结论 | 落点 |
 |---|---|---|
 | F1 行身份 | 已修 | 每行 `kind:'bundle'|'plugin'`；仅由 `dsh.profile.bundles` 声明且无 patch 实例时为 bundle，bundle+patch 合并行为 plugin 实例 |
-| F2 命名空间 | 已修 | 先 `canonicalBundleId` 归一，再按 canonical id 去重；`packageName` 保留原始包名（patch 的 `name` 仅在匹配包名正则时采用） |
-| F3 假 disabled | 已修 | patch 不可解析 → 全部相关行 `state:'unknown', enabled:null, disabled:false`；不再伪造 disabled |
+| F2 命名空间 | 已修 | 先 `canonicalBundleId` 归一，再按 canonical id 去重；`packageName` 保留原始包名（patch 的 `name` 仅在匹配包名正则时采用）。**t100 补正**：scoped 同包未合并，脚本 basename 未拒绝 |
+| F3 假 disabled | 已修 | patch 不可解析 → 相关行 `state:'unknown', enabled:null, disabled:false`；不再伪造 disabled。**t100 补正**：当时 bundle-only 行也被降级，且未区分“声明未安装” |
 | F4 状态/能力轴 | 已修 | 行级 `source`（bundle/patch/bundle+patch/removed-only）与 `state`（enabled/disabled/unknown/removed）；`capability` 恒 `unknown`，不猜运行态 |
 | F5 静默坏 package.json | 已修 | 坏 JSON/非数组/非法包名进 `configErrors[]`，bundle 行不静默消失 |
 | F6/F6b profileName | 已修 | 单段白名单 + 路径 containment；错误信息不回显调用方输入 |
@@ -23,7 +29,7 @@
 | F10 编译产物忽略 | 已修 | `.gitignore` 增加 `/lib/desktop/plugin-inventory.js` |
 | F11 YAML 行列 | 已修 | `bundle-identity.parsePatchData` 抛出 `插件补丁 YAML 无法解析（第 X 行第 Y 列）` |
 
-## 2. 最小接口
+## 2. 最小接口（t94 当时；t100 已扩展 `installed`/`missing`/`unknown`）
 
 ```ts
 collectProfilePlugins(o: {
@@ -70,7 +76,7 @@ collectProfilePlugins(o: {
 ## 4. 负例覆盖（新增/更新）
 
 1. bundle 包行 kind=bundle；bundle+patch 合并行 kind=plugin；
-2. patch id 与包名双行按 canonical id 去重，`packageName` 仍为 `dsh-unified-market`；
+2. patch id 与包名双行按 canonical id 去重（t94 未覆盖 scoped 同包；t100 修正），`packageName` 仍为 `dsh-unified-market`；
 3. 坏 patch → state unknown、disabled=false，绝不 enabled=false 冒充；
 4. absent profile → profileState missing、origin unknown、空清单；
 5. 坏 package.json → configErrors，bundle 不消失；
@@ -88,6 +94,7 @@ collectProfilePlugins(o: {
 - 符号链接防护采用 `lstat` 拒绝 + 读取普通文件；存在极窄的 lstat→read 竞态窗口（同进程外的攻击者可换链）。本任务按静态只读边界处理，未实现 `O_NOFOLLOW`/目录 fd 级防竞态。
 - bundle→entry 的身份展开仍未实现；bundle 行以 canonical 包 id 直出。
 - `capability` 尚无真实运行态来源，恒 unknown；Qt 视图接线不在本任务范围。
+- t100 已补 `installed` 与 `state:'missing'`；Windows junction/reparse point 语义仍未实机验证。
 - `removedPlugins` 的 settings 读取与按 profile 注入由调用方负责；本模块不主动读全局 settings。
 - distributionClass 缺省来自生成台账；台账缺失时静默退化为 unknown（不伪造分类）。
 
@@ -97,6 +104,7 @@ collectProfilePlugins(o: {
 cd /data/qt-phase3/eac/wt/t94-inventory-fix/dsh-desktop
 ./node_modules/.bin/tsc -p tsconfig.json
 node --test tests/plugin-inventory.test.mjs
+# t100：31 个回归断言 + N1b，红/绿证据见 reports/t100-plugin-inventory.md
 # 全量需 Node >= 24
 npm test
 ```
