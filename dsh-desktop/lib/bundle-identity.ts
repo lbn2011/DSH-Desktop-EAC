@@ -16,7 +16,13 @@ export function parsePatchData(text: string): unknown {
   const doc = parseDocument(text, {
     customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => ({ __jsExpr: value }) }],
   });
-  if (doc.errors.length) throw new Error('插件补丁 YAML 无法解析');
+  if (doc.errors.length) {
+    const first = doc.errors[0] as { linePos?: Array<{ line: number; col: number }> };
+    const at = first.linePos && first.linePos[0]
+      ? `（第 ${first.linePos[0].line} 行第 ${first.linePos[0].col} 列）`
+      : '';
+    throw new Error(`插件补丁 YAML 无法解析${at}`);
+  }
   return doc.toJS({ maxAliasCount: 100 });
 }
 

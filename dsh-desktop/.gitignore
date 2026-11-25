@@ -138,6 +138,7 @@ lib/desktop/update-portable-helper.js
 
 /lib/desktop/update-linux.js
 
+/lib/desktop/plugin-inventory.js
 /lib/desktop/update-appimage.js
 
 /lib/desktop/update-appimage-helper.js
