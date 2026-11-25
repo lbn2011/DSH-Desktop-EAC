@@ -146,7 +146,12 @@ export function planDesktopLaunch(opts: DesktopLaunchOptions = {}): DesktopLaunc
     appBinary = diagnosis.app.path;
     addonPath = diagnosis.addon.path;
     pluginTarball = diagnosis.plugin.path;
-    message = `原生 Qt 入口（内核不监听 WebUI）：app=${appBinary} addon=${addonPath} plugin=${pluginTarball}`;
+    // t73 F-3：首次启动（没有入口偏好）走的是默认决策，文案要说清「默认」与
+    // 逃生门，否则用户不知道 WebUI 还在、也不知道怎么切回去。
+    message = decision.reason === 'qt-first-run'
+      ? `首次启动，默认使用原生 Qt 入口（内核不监听 WebUI）：app=${appBinary} addon=${addonPath} plugin=${pluginTarball}`
+        + `\n如需 WebUI：` + `${qt.QT_FALLBACK_ENV}=web 或设置 qtDesktop.fallback="web"`
+      : `原生 Qt 入口（内核不监听 WebUI）：app=${appBinary} addon=${addonPath} plugin=${pluginTarball}`;
   } else if (decision.entry === 'prompt') {
     const problems = diagnosis.ok ? [] : diagnosis.problems.map((p) => `${p.id}: ${p.expectedPath}（${p.reason}）`);
     const remedy = diagnosis.ok ? '' : diagnosis.remedy;
@@ -156,7 +161,8 @@ export function planDesktopLaunch(opts: DesktopLaunchOptions = {}): DesktopLaunc
   } else if (decision.reason === 'web-fallback') {
     message = '已按设置/环境显式回退到 WebUI（会监听回环端口）';
   } else {
-    message = `未启用原生 Qt 入口（${decision.reason}）：设置项 qtDesktop.enabled 或环境变量 ${qt.QT_DESKTOP_ENV}=1 打开它`;
+    message = `用户显式关闭了原生 Qt 入口（${decision.reason}）：改用 WebUI（会监听回环端口）。`
+      + `要回原生请设置 qtDesktop.enabled=true 或 ${qt.QT_DESKTOP_ENV}=1`;
   }
 
   return {

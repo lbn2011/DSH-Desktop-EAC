@@ -322,10 +322,31 @@ export function qtDesktopSettings(settings: Record<string, unknown> | undefined 
   };
 }
 
+/**
+ * 用户的入口偏好状态（t73 F-1）。
+ *
+ *   - `explicit-on`  —— 环境变量 =1，或 settings 里 `qtDesktop.enabled === true`
+ *   - `explicit-off` —— 环境变量 =0，或 settings 里 `qtDesktop.enabled === false`
+ *   - `unset`        —— 没有任何 `qtDesktop` 配置（首次启动 / 旧安装升级）
+ *
+ * 关键区别：`unset` 不等于 `explicit-off`。旧实现把两者压成同一个 false，
+ * 于是「从没选过」被当成「选了 Web」，默认就开监听端口。
+ */
+export type QtDesktopState = 'explicit-on' | 'explicit-off' | 'unset';
+
+export function qtDesktopState(settings: Record<string, unknown> | undefined | null, env: NodeJS.ProcessEnv = process.env): QtDesktopState {
+  if (env[QT_DESKTOP_ENV] === '1') return 'explicit-on';
+  if (env[QT_DESKTOP_ENV] === '0') return 'explicit-off';
+  const raw = settings && typeof settings === 'object' ? (settings as Record<string, unknown>).qtDesktop : undefined;
+  if (!raw || typeof raw !== 'object') return 'unset';
+  const enabled = (raw as Record<string, unknown>).enabled;
+  if (enabled === true) return 'explicit-on';
+  if (enabled === false) return 'explicit-off';
+  return 'unset';
+}
+
 export function qtDesktopEnabled(settings: Record<string, unknown> | undefined | null, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env[QT_DESKTOP_ENV] === '1') return true;
-  if (env[QT_DESKTOP_ENV] === '0') return false;
-  return qtDesktopSettings(settings).enabled;
+  return qtDesktopState(settings, env) === 'explicit-on';
 }
 
 export function qtWebFallbackRequested(settings: Record<string, unknown> | undefined | null, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -334,16 +355,24 @@ export function qtWebFallbackRequested(settings: Record<string, unknown> | undef
 }
 
 export interface DesktopEntryDecision {
-  /** `prompt` = 用户启用了 Qt 但载荷不全：只提示、不起 Qt、也不自动开监听。 */
+  /** `prompt` = 载荷不全（默认入口或显式启用都算）：只提示、不起 Qt、也不自动开监听。 */
   entry: 'web' | 'qt' | 'prompt';
   reason: string;
   diagnosis?: QtArtifactDiagnosis | undefined;
 }
 
 /**
- * 入口决策：只有「显式启用 + 未要求 Web 回退 + 产物可用」三者同时成立才走
- * 原生 Qt 入口。任何一条不成立都退回 WebUI（默认无 WebUI 的相反面——默认
- * 就是 Qt 关闭、也不额外监听）。
+ * 入口决策（t73 F-2）。
+ *
+ * 优先级：
+ *   1. 显式要求 Web 回退（env `DSH_EAC_QT_FALLBACK=web` 或 settings.fallback）
+ *      → `web`（会监听回环端口，这是用户自己选的）
+ *   2. 用户**显式**关掉（`explicit-off`）→ `web`（`qt-disabled`）
+ *   3. 载荷不全 → `prompt`：只提示、不起 Qt、也不自动开监听
+ *   4. 其余（`unset` 首次启动 / `explicit-on`）→ `qt`
+ *
+ * 也就是说默认（从没配过）走原生 Qt 入口、内核零监听；只有用户显式选 Web
+ * 才会有监听端口。
  */
 export function desktopEntryFor(opts: {
   settings?: Record<string, unknown> | null;
@@ -352,14 +381,16 @@ export function desktopEntryFor(opts: {
 } = {}): DesktopEntryDecision {
   const env = opts.env ?? process.env;
   const settings = opts.settings ?? {};
-  if (qtWebFallbackRequested(settings, env)) return { entry: 'web', reason: 'web-fallback', diagnosis: opts.diagnosis };
-  if (!qtDesktopEnabled(settings, env)) return { entry: 'web', reason: 'qt-disabled', diagnosis: opts.diagnosis };
   const diagnosis = opts.diagnosis;
+  if (qtWebFallbackRequested(settings, env)) return { entry: 'web', reason: 'web-fallback', diagnosis };
+  const state = qtDesktopState(settings, env);
+  if (state === 'explicit-off') return { entry: 'web', reason: 'qt-disabled', diagnosis };
   if (diagnosis && !diagnosis.ok) {
     // 载荷不全：不自动退回 WebUI（那会凭空多一个监听端口，违背「默认无
     // WebUI」）。调用方据 prompt 提示用户，用户显式选 Web 才走 fallback。
     return { entry: 'prompt', reason: `qt-unavailable:${diagnosis.code}`, diagnosis };
   }
+  if (state === 'unset') return { entry: 'qt', reason: 'qt-first-run', diagnosis };
   return { entry: 'qt', reason: 'qt-enabled', diagnosis };
 }
 

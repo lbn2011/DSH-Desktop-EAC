@@ -237,9 +237,58 @@ test('readQtPatchEntry reads the binary paths back out of the managed block', ()
   assert.equal(read.addonPath, '/opt/x/qt-bridge.node');
 });
 
-test('desktopEntryFor keeps WebUI when Qt is not enabled', () => {
-  assert.equal(qt.desktopEntryFor({ settings: {}, env: {} }).entry, 'web');
-  assert.equal(qt.desktopEntryFor({ settings: {}, env: {} }).reason, 'qt-disabled');
+test('desktopEntryFor defaults a never-configured install to the Qt entry', () => {
+  // t73 F-2：从没选过入口 ≠ 选了 Web。默认走原生 Qt 入口（内核零监听）。
+  const { root, cacheDir } = makeFixture();
+  const diagnosis = qt.diagnoseQtArtifacts({ root, platform: PLATFORM, cacheDir });
+  const decision = qt.desktopEntryFor({ settings: {}, env: {}, diagnosis });
+  assert.equal(decision.entry, 'qt');
+  assert.equal(decision.reason, 'qt-first-run');
+});
+
+test('desktopEntryFor keeps WebUI only when Qt is explicitly disabled', () => {
+  const { root, cacheDir } = makeFixture();
+  const diagnosis = qt.diagnoseQtArtifacts({ root, platform: PLATFORM, cacheDir });
+  const viaEnv = qt.desktopEntryFor({ settings: {}, env: { DSH_EAC_QT_DESKTOP: '0' }, diagnosis });
+  assert.equal(viaEnv.entry, 'web');
+  assert.equal(viaEnv.reason, 'qt-disabled');
+  const viaSettings = qt.desktopEntryFor({ settings: { qtDesktop: { enabled: false } }, env: {}, diagnosis });
+  assert.equal(viaSettings.entry, 'web');
+  assert.equal(viaSettings.reason, 'qt-disabled');
+});
+
+test('desktopEntryFor prompts on a first run whose payload is missing', () => {
+  // 缺件时既不启动 Qt，也不因为「没配置」而凭空开一个 Web 监听。
+  const { root, cacheDir } = makeFixture({ omitFile: 'plugin' });
+  const diagnosis = qt.diagnoseQtArtifacts({ root, platform: PLATFORM, cacheDir });
+  const decision = qt.desktopEntryFor({ settings: {}, env: {}, diagnosis });
+  assert.equal(decision.entry, 'prompt');
+  assert.equal(decision.reason, 'qt-unavailable:plugin-missing');
+});
+
+test('desktopEntryFor treats a legacy config without an entry preference as a first run', () => {
+  const { root, cacheDir } = makeFixture();
+  const diagnosis = qt.diagnoseQtArtifacts({ root, platform: PLATFORM, cacheDir });
+  const settings = { shareWebProfile: true, removedPlugins: ['dsh-example'], webPort: 38080 };
+  const decision = qt.desktopEntryFor({ settings, env: {}, diagnosis });
+  assert.equal(decision.entry, 'qt');
+  assert.equal(decision.reason, 'qt-first-run');
+  // 判定是纯函数：不能顺手改写用户原有键。
+  assert.deepEqual(settings, { shareWebProfile: true, removedPlugins: ['dsh-example'], webPort: 38080 });
+});
+
+test('qtDesktopState separates "never configured" from "explicitly off"', () => {
+  assert.equal(qt.qtDesktopState({}, {}), 'unset');
+  assert.equal(qt.qtDesktopState(undefined, {}), 'unset');
+  assert.equal(qt.qtDesktopState({ qtDesktop: {} }, {}), 'unset');
+  assert.equal(qt.qtDesktopState({ shareWebProfile: true, webPort: 38080 }, {}), 'unset');
+  assert.equal(qt.qtDesktopState({ qtDesktop: { enabled: false } }, {}), 'explicit-off');
+  assert.equal(qt.qtDesktopState({ qtDesktop: { enabled: true } }, {}), 'explicit-on');
+  // env 优先于 settings（与 t65 行为一致）
+  assert.equal(qt.qtDesktopState({ qtDesktop: { enabled: false } }, { DSH_EAC_QT_DESKTOP: '1' }), 'explicit-on');
+  assert.equal(qt.qtDesktopState({ qtDesktop: { enabled: true } }, { DSH_EAC_QT_DESKTOP: '0' }), 'explicit-off');
+  assert.equal(qt.qtDesktopEnabled({ qtDesktop: { enabled: true } }, {}), true);
+  assert.equal(qt.qtDesktopEnabled({}, {}), false);
 });
 
 test('desktopEntryFor honours an explicit Web fallback even with a good cache', () => {

@@ -29,6 +29,22 @@ function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+/** 入口决策会读 process.env：跑默认路径的用例要先把两个开关摘掉并复原。 */
+function withCleanEntryEnv(fn) {
+  const savedDesktop = process.env.DSH_EAC_QT_DESKTOP;
+  const savedFallback = process.env.DSH_EAC_QT_FALLBACK;
+  delete process.env.DSH_EAC_QT_DESKTOP;
+  delete process.env.DSH_EAC_QT_FALLBACK;
+  try {
+    return fn();
+  } finally {
+    if (savedDesktop === undefined) delete process.env.DSH_EAC_QT_DESKTOP;
+    else process.env.DSH_EAC_QT_DESKTOP = savedDesktop;
+    if (savedFallback === undefined) delete process.env.DSH_EAC_QT_FALLBACK;
+    else process.env.DSH_EAC_QT_FALLBACK = savedFallback;
+  }
+}
+
 /** 造一个真实可安装的插件 tarball（package/package.json + 入口文件）。 */
 function makePluginTarball(dir) {
   const src = path.join(dir, 'plugin-src');
@@ -127,14 +143,66 @@ test('resolveNodeExe prefers the bundled runtime and falls back to the current i
   assert.equal(launch.resolveNodeExe(root, log), bundled);
 });
 
-test('planDesktopLaunch keeps the Qt entry off until it is enabled explicitly', () => {
-  const fixture = makeRoot();
-  const home = tempDir('eac-home-');
-  const plan = launch.planDesktopLaunch({ root: fixture.root, cacheDir: fixture.cacheDir, home, userDataDir: path.join(home, 'ud') });
-  assert.equal(plan.entry, 'web');
-  assert.equal(plan.reason, 'qt-disabled');
-  assert.match(plan.message, /DSH_EAC_QT_DESKTOP/);
-  assert.equal(plan.appBinary, '');
+test('planDesktopLaunch defaults a first run with a complete payload to the Qt entry', () => {
+  // t73 F-1..F-3：没有任何 settings.json 的首次启动 → 原生 Qt、内核零监听。
+  withCleanEntryEnv(() => {
+    const fixture = makeRoot();
+    const home = tempDir('eac-home-');
+    const userDataDir = path.join(home, 'ud');
+    const plan = launch.planDesktopLaunch({ root: fixture.root, cacheDir: fixture.cacheDir, home, userDataDir });
+    assert.equal(plan.entry, 'qt');
+    assert.equal(plan.reason, 'qt-first-run');
+    assert.equal(plan.profileName, launch.QT_PROFILE_NAME);
+    assert.equal(plan.appBinary, path.join(fixture.cacheDir, PLATFORM, 'app', 'dsh-qt-app'));
+    assert.match(plan.message, /首次启动/);
+    assert.match(plan.message, /DSH_EAC_QT_FALLBACK=web/);
+    // 判定阶段不写盘：settings.json 不该被凭空创建。
+    assert.equal(fs.existsSync(plan.settingsFile), false);
+  });
+});
+
+test('planDesktopLaunch prompts on a first run whose payload is missing', () => {
+  withCleanEntryEnv(() => {
+    const fixture = makeRoot({ omitPlugin: true });
+    const home = tempDir('eac-home-');
+    const plan = launch.planDesktopLaunch({ root: fixture.root, cacheDir: fixture.cacheDir, home, userDataDir: path.join(home, 'ud') });
+    assert.equal(plan.entry, 'prompt');
+    assert.equal(plan.reason, 'qt-unavailable:plugin-missing');
+    assert.match(plan.message, /不启动 Qt，也不自动开监听/);
+    assert.match(plan.message, /缺项/);
+  });
+});
+
+test('planDesktopLaunch still goes to WebUI when the entry is explicitly turned off', () => {
+  withCleanEntryEnv(() => {
+    const fixture = makeRoot();
+    const home = tempDir('eac-home-');
+    const userDataDir = path.join(home, 'ud');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.writeFileSync(path.join(userDataDir, 'settings.json'), `${JSON.stringify({ qtDesktop: { enabled: false } }, null, 2)}\n`);
+    const plan = launch.planDesktopLaunch({ root: fixture.root, cacheDir: fixture.cacheDir, home, userDataDir });
+    assert.equal(plan.entry, 'web');
+    assert.equal(plan.reason, 'qt-disabled');
+    assert.equal(plan.appBinary, '');
+    assert.match(plan.message, /显式关闭/);
+  });
+});
+
+test('planDesktopLaunch keeps a legacy config untouched and takes the Qt entry', () => {
+  withCleanEntryEnv(() => {
+    const fixture = makeRoot();
+    const home = tempDir('eac-home-');
+    const userDataDir = path.join(home, 'ud');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const settingsFile = path.join(userDataDir, 'settings.json');
+    const legacy = `${JSON.stringify({ shareWebProfile: true, removedPlugins: ['dsh-example'], webPort: 38080 }, null, 2)}\n`;
+    fs.writeFileSync(settingsFile, legacy);
+    const plan = launch.planDesktopLaunch({ root: fixture.root, cacheDir: fixture.cacheDir, home, userDataDir });
+    assert.equal(plan.entry, 'qt');
+    assert.equal(plan.reason, 'qt-first-run');
+    // 旧配置（没有入口偏好）必须逐字节保留：不能顺手写 enabled=true。
+    assert.equal(fs.readFileSync(settingsFile, 'utf8'), legacy);
+  });
 });
 
 test('planDesktopLaunch picks the Qt entry when the verified payload is complete', () => {
