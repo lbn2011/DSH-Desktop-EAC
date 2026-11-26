@@ -42,12 +42,12 @@ function lockFor(artifact) {
     schemaVersion: 1,
     provenance: {
       appRepository: 'lbn2011/dsh-qt-app',
-      appCommit: '43d15d59ebea6b6b075f014f93f72b403ff2bbd1',
+      appCommit: '1991826503f066ed26ab514bb6464ac24e090f0b',
       appVersion: '0.1.0',
       addonRepository: 'lbn2011/dsh-qt-napi',
       addonCommit: '87084a6901297a4fe9af997d4b8cdf9d829b0f67',
-      testRun: 45432445005,
-      buildRun: 45432444889,
+      testRun: 45888369016,
+      buildRun: 45888369048,
     },
     platforms: {
       'linux-x64': { status: 'verified', reason: null },
@@ -70,7 +70,7 @@ function lockFor(artifact) {
       sha256: artifact.sha256,
       origin: {
         run: artifact.run ?? 'test',
-        runId: artifact.run === 'build' ? 45432444889 : 45432445005,
+        runId: artifact.run === 'build' ? 45888369048 : 45888369016,
         artifactId: 14940270793,
       },
     }],
