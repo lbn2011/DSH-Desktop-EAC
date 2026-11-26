@@ -4,7 +4,8 @@
 的 Qt 产物」拼成一份可搬移目录，并让该目录里的 `dsh-desktop/scripts/desktop-launch.js`
 成为默认启动入口。不引入独立仓库源码，不构建 Tauri/Rust，不联网取件。
 
-- 基线：`4b28134`（`dsh-desktop/scripts/`、`dsh-desktop/tests/`、`reports/` 以内改动）
+- 基线：`4b28134`；本文件在 `545c07d`（t148 复核后的一轮修复）之后补充了 §2.1 / §2.2 与
+  新增红绿记录。改动范围仍在 `dsh-desktop/scripts/`、`dsh-desktop/tests/`、`reports/` 以内。
 - 新增：`dsh-desktop/scripts/stage-linux-native.mjs`、`dsh-desktop/tests/linux-native-stage.test.mjs`
 - 未改动任何既有文件、未推送
 
@@ -41,6 +42,7 @@ cd <dest>
    `dsh-desktop/` 顶层 15 个编译根模块齐全——`runtime-paths.js` 在模块加载期就
    `require('../../updater')`，缺任何一个都会在打印 `--help` 之前崩掉。
 2. 校验目的地：不存在、或存在但为空目录；是符号链接一律拒绝；非空一律拒绝，不覆盖。
+2b. `lib/` 与 `scripts/` **不整目录复制**：只按三份显式白名单选文件（见 §2.1）。
 3. 全部写入 `<dest>/.staging`，最后逐项 `rename` 进 `<dest>`；任一步失败就删掉
    `.staging` 并清空 `<dest>`，**不留下看起来能用的半成品**。
 4. 复制 Qt 取件脚本与**实际使用的**版本锁进 `dsh-desktop/scripts/`。
@@ -50,6 +52,46 @@ cd <dest>
 
 Qt 取件复用既有 `fetch-qt.mjs`，因此大小、SHA-256、容器魔数、符号链接、路径逃逸这些
 校验与 CI/开发态完全一致，装配脚本不重复实现一套。
+
+## 2.1 装配哪些编译模块
+
+`--runtime-root` 通常是 checkouts 或已编译树，`lib/` 与 `scripts/` 里同时躺着 `.ts` 源码、
+测试与开发脚本。整目录复制会把它们带进产物，与「只装运行时」相悖，也和 Tauri 侧的装配
+口径不一致。因此改成三份显式白名单：
+
+- `LIB_ROOT_FILES`（3）：`atomic-json.js`、`bundle-identity.js`、`plugin-copy.js`。刻意不装
+  `log.js`、`state.js`——它们是 `verify-staged-runtime.mjs` 里的 retired path。
+- `LIB_DESKTOP_FILES`（47）：启动链（`desktop-launch`、`proc`、`platform`、`runtime-paths`、
+  `environment`、`profile`、`full-composition`、`runtime-patches`、`boot-server`、
+  `package-manager`、`plugin-remove`）、Qt profile 与插件清单（`qt-desktop`、
+  `qt-entry-probe`、`plugin-inventory`、`plugin-inventory-snapshot`、`welcome-account`）、
+  插件治理（`guard-box`、`companion-sync`、`plugin-ops`、`install-profile`、
+  `plugin-sync-registry`、`lite-skins`、`file-roots`）、客户端更新闭包（`client-update` 与
+  `update-*` 系列）。与 `tauri-shell/stage-resources.mjs` 的 `LIB_DESKTOP`（42 项，其中
+  `./lite-skins` 是目录）相比多出恰好 6 个文件：`desktop-launch.js`、`qt-desktop.js`、
+  `qt-entry-probe.js`、`plugin-inventory.js`、`plugin-inventory-snapshot.js`、
+  `welcome-account.js`——都是不含 Rust 壳的原生入口路径才会用到的模块。
+- `SCRIPT_FILES`（9）：`desktop-launch.js`、`eac-cli.js`、`patch-session-manage.js`、
+  `patch-session-manage-021.js`、`patch-deps.js`、`onboarding.js`、`plugin-manager-patch.js`、
+  `environment-diagnose.mjs`、`fetch-qt.mjs`。
+
+`REQUIRED_LIB`（10 项）与 `REQUIRED_SCRIPTS`（`desktop-launch.js`、`fetch-qt.mjs`）是硬性
+下限，缺即拒绝；白名单里其余项缺失只跳过，方便不同构建配置。启动闭包是实算的：从
+`desktop-launch.js` 递归解析 `require('./…')` 共 17 个文件（含 3 个 `dsh-desktop/` 顶层
+模块），全部落在上述白名单内；`lib/` 与 shipped scripts 里没有动态 `require` 表达式，
+所以按显式清单装配是安全闭合的。
+
+### 2.2 符号链接
+
+产物必须可搬移，所以链接只允许指向装配树内部、且必须用相对目标：
+
+- 相对目标且解析后仍在 `--runtime-root` 之内 → 原样保留（`symlinkSync(target, to)`）。
+- 绝对目标 → 拒绝（`the link is an absolute target`）。
+- 相对但解析后落到运行时根之外 → 拒绝（`points outside the assembled tree`）。
+- 目标不存在 → 拒绝（`the link target does not exist`）。
+- 链接本身指向非普通文件（目录、设备等）之外的异常形态 → 拒绝。
+
+拒绝一律走 `stage-linux: refused:` + exit 1，且 `<dest>` 不留可用成品。
 
 ## 3. 系统 Qt 依赖边界
 
@@ -78,7 +120,7 @@ Node `v22.19.0`。
 
 | 命令 | 结果 |
 | --- | --- |
-| `node --test dsh-desktop/tests/linux-native-stage.test.mjs` | exit 0，22/22 pass，0 fail / 0 skipped |
+| `node --test dsh-desktop/tests/linux-native-stage.test.mjs` | exit 0，31/31 pass，0 fail / 0 skipped |
 | `git diff --check` | exit 0 |
 | 真实装配（`--runtime-root` = 已编译运行时，`--lock` = t141 锁，`--source` = 取件源） | exit 0，Qt 缓存 5 件（app/addon/archive×2/plugin） |
 | 装配树内 `desktop-launch.js --help` | exit 0，打印用法 |
@@ -91,24 +133,38 @@ Node `v22.19.0`。
   runtime lock differs` 失败（21 pass / 1 fail）；恢复后 22/22。
 - 损坏的 Qt 产物（改一字节，大小不变）→ 装配 exit 1，`<dest>` 内无 `dsh-desktop`、无
   `.staging`；缺失产物同理。
+- 回退成整目录复制 `lib/`+`scripts/` → `selection: only the compiled modules the launcher
+  needs are shipped` 报 `must not ship dsh-desktop/lib/desktop/desktop-launch.ts`，连带 4 例
+  链接用例失败（26 pass / 5 fail）；恢复后 31/31。
+- 去掉链接包含性检查 → 逃逸与悬空两例失败（29 pass / 2 fail）；再去掉绝对目标检查 →
+  绝对链接一例失败（30 pass / 1 fail）；恢复后 31/31。
+- 把空启动器改回 `fail()` → `an empty launcher is a refusal (exit 1), not a usage error
+  (exit 2)` 失败（30 pass / 1 fail）；改回 `refuse()` 后 31/31。
 
 ## 5. 测试覆盖
 
-`dsh-desktop/tests/linux-native-stage.test.mjs`，22 例：
+`dsh-desktop/tests/linux-native-stage.test.mjs`，31 例：
 
-- 用法：缺参数、未知参数、缺 `--source`、`--help`（4 例）
-- 拒绝：运行时不全、无编译启动器、缺编译根模块、目的地非空、目的地是符号链接、缺锁
-  （6 例）
+- 用法：缺参数、未知参数、缺 `--source`、`--help`、退出码 2（5 例）
+- 拒绝：运行时不全、无编译启动器、缺编译根模块、目的地非空、目的地是符号链接、缺锁、
+  空启动器（7 例）
 - 红：Qt 产物损坏、Qt 产物缺失（2 例）
 - 绿：完整装配（含逐字节比对 Qt 产物、manifest 字段）、启动器可执行且转发参数、含空格
   目录 + 重命名后仍可运行、`--skip-qt`、`--dry-run`、发布实际使用的锁（6 例）
-- 结构：空目录可接受、fixture 的根模块清单与脚本一致（防漂移）、真实入口的前提（4 例）
+- 选择：只装白名单文件、产物里不得出现 `.ts`/retired/开发脚本、`lib` 与 `scripts` 下不得
+  出现清单外文件、manifest 记录所选清单（4 例）
+- 链接：可搬移相对链接保留、绝对链接拒绝、逃逸拒绝、悬空拒绝（4 例）
+- 结构：空目录可接受、fixture 两份清单与脚本逐项一致（防漂移 ×2）、白名单不含源码、真实
+  入口的前提（6 例）
 
 测试装置用一个小替身启动器来证明「树可执行、可搬移、参数转发」三件事；真实默认入口的
 验收在 §4 单列，两者在文件头注释与用例标题里明确区分，不混为一谈。
 
-fixture 的根模块清单与脚本里的 `ROOT_FILES` 由一条用例逐项比对，避免两处漂移导致
-「fixture 绿、真实装配却拒绝合格运行时」。
+fixture 的清单与脚本里的 `ROOT_FILES`、`LIB_ROOT_FILES`、`LIB_DESKTOP_FILES`、
+`SCRIPT_FILES` 由三条用例逐项比对，避免两处漂移导致「fixture 绿、真实装配却拒绝合格
+运行时」。fixture 还会在运行时里放一批噪声文件（`.ts` 源码、`log.js`、`state.js`、
+`e2e-full.js`、`test-runner.js`、`.ps1`、`qt-artifact-verification/`、`npm-runtime/`），
+断言它们**不**出现在产物里——这是选择逻辑的唯一硬证据。
 
 ## 6. 已知边界
 
@@ -121,4 +177,11 @@ fixture 的根模块清单与脚本里的 `ROOT_FILES` 由一条用例逐项比�
 - **未在纯净目标机验证**：真实入口只在开发机（已装 Qt 6.8.2 与 Node 工具链）跑通，
   未在只装了 Qt 运行库的最小发行版上验证缺件表现。
 - **未验证 Windows/macOS**：装配入口按 Linux x64 实现，跨平台未做。
+- **符号链接只覆盖白名单内的文件**：如果某个被装配的文件是链接，按 §2.2 的规则处理；
+  但整目录条目（`vendor/*`、`assets`、可选的 `node_modules`）仍走 `cpSync(dereference:false)`，
+  它们内部的链接不受这套校验约束。真实运行时里这些目录没有越界链接，但这条边界没有
+  用 fixture 证明过。
+- **只做了 fixture 红绿**：本轮的 F1/F3 修复没有重跑 1.3 GB 的真实装配（磁盘只剩 1.1 GB），
+  真实入口的结论来自修复前的同一份装配树；选择逻辑不改变入口行为，但「修复后重新装配
+  一次再跑真实入口」没有做。
 - 本任务未联网、未安装依赖、未推送、未清理任何用户数据。

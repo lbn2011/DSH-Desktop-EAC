@@ -44,11 +44,12 @@ const ROOT_FILES = [
   'router-persona-preset-migrate.js',
 ];
 
-// Files the assembled tree needs from the runtime directory, in copy order.
-// Directories are copied recursively; each entry is relative to the runtime root.
+// Directories the assembled tree needs from the runtime directory, in copy order.
+// `lib` and `scripts` are NOT copied wholesale: a checkout used as --runtime-root
+// also holds TypeScript sources, tests and development scripts, and shipping those
+// would both contradict the "never copies a source tree" contract and leak build
+// inputs into the product. They are selected file by file below instead.
 const RUNTIME_ENTRIES = [
-  'dsh-desktop/lib',
-  'dsh-desktop/scripts',
   'dsh-desktop/package.json',
   'dsh-desktop/vendor/node',
   'dsh-desktop/vendor/npm',
@@ -56,12 +57,106 @@ const RUNTIME_ENTRIES = [
   'dsh-desktop/assets',
 ];
 
+// Directories that must exist even though they are not copied wholesale.
+const RUNTIME_SOURCE_DIRS = ['dsh-desktop/lib', 'dsh-desktop/scripts'];
+
+// Compiled modules directly under dsh-desktop/lib. `log.js` and `state.js` are retired
+// paths (verify-staged-runtime.mjs rejects them) and are deliberately not shipped.
+const LIB_ROOT_FILES = ['atomic-json.js', 'bundle-identity.js', 'plugin-copy.js'];
+
+// Compiled modules under dsh-desktop/lib/desktop. The list mirrors the Tauri resource
+// stage (tauri-shell/stage-resources.mjs: LIB_DESKTOP) and adds the native-entry
+// modules that only this path ships (desktop-launch, the Qt profile module and the
+// plugin inventory chain). Anything not named here stays behind — including every
+// `*.ts` source, every test and every development script.
+const LIB_DESKTOP_FILES = [
+  // entry chain
+  'desktop-launch.js',
+  'proc.js',
+  'platform.js',
+  'runtime-paths.js',
+  'environment.js',
+  'profile.js',
+  'full-composition.js',
+  'runtime-patches.js',
+  'boot-server.js',
+  'package-manager.js',
+  'plugin-remove.js',
+  // Qt profile + plugin inventory
+  'qt-desktop.js',
+  'qt-entry-probe.js',
+  'plugin-inventory.js',
+  'plugin-inventory-snapshot.js',
+  'welcome-account.js',
+  // plugin governance
+  'guard-box.js',
+  'companion-sync.js',
+  'plugin-ops.js',
+  'install-profile.js',
+  'plugin-sync-registry.js',
+  'lite-skins.js',
+  'file-roots.js',
+  // client update closure
+  'client-update.js',
+  'update-sources.js',
+  'update-signature.js',
+  'update-platform.js',
+  'update-backup.js',
+  'update-host.js',
+  'update-host-control.js',
+  'update-data-binding.js',
+  'update-package.js',
+  'update-portable.js',
+  'update-portable-lock.js',
+  'update-portable-helper.js',
+  'update-restart.js',
+  'update-linux.js',
+  'update-linux-root.js',
+  'update-linux-helper.js',
+  'update-appimage.js',
+  'update-appimage-helper.js',
+  'update-nsis.js',
+  'update-nsis-helper.js',
+  'update-helper-process.js',
+  'update-process-owners.js',
+  'update-archive.js',
+  // Windows-only helper the Tauri stage also ships for parity; never executed on Linux.
+  'update-portable-archive.ps1',
+];
+
+// Compiled scripts under dsh-desktop/scripts. Same shape as the Tauri stage's SCRIPTS
+// list, plus the launcher this path boots from and the Qt fetcher.
+const SCRIPT_FILES = [
+  'desktop-launch.js',
+  'eac-cli.js',
+  'patch-session-manage.js',
+  'patch-session-manage-021.js',
+  'patch-deps.js',
+  'onboarding.js',
+  'plugin-manager-patch.js',
+  'environment-diagnose.mjs',
+  'fetch-qt.mjs',
+];
+
+// Modules whose absence makes the tree unusable; the rest of the allowlist is optional
+// because a given build may not emit every update module.
+const REQUIRED_LIB = [
+  'desktop-launch.js',
+  'runtime-paths.js',
+  'boot-server.js',
+  'platform.js',
+  'proc.js',
+  'profile.js',
+  'runtime-patches.js',
+  'full-composition.js',
+  'package-manager.js',
+  'qt-desktop.js',
+];
+
+const REQUIRED_SCRIPTS = ['desktop-launch.js', 'fetch-qt.mjs'];
+
 // Present only when the runtime was built for a packaged deployment.
 const OPTIONAL_RUNTIME_ENTRIES = ['dsh-desktop/node_modules'];
-
-// The Qt lock and its fetcher must travel with the tree: without them the first
-// installed launch fails as `lock-missing` and exits 3 with no remedy in the tree.
-const QT_SCRIPTS = ['qt-artifacts.lock.json', 'fetch-qt.mjs'];
 
 const USAGE = `Usage: node scripts/stage-linux-native.mjs --runtime-root DIR --source DIR --dest DIR [options]
 
@@ -175,7 +270,7 @@ function requireDirectory(label, dir) {
 function requireRuntime(root) {
   requireDirectory('--runtime-root', root);
   const missing = [];
-  for (const entry of RUNTIME_ENTRIES) {
+  for (const entry of [...RUNTIME_ENTRIES, ...RUNTIME_SOURCE_DIRS]) {
     const full = path.join(root, entry);
     if (!fs.existsSync(full)) missing.push(entry);
   }
@@ -246,6 +341,58 @@ function copyEntry(sourceRoot, relative, destRoot) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Symlink policy for the selected files.
+//
+// The tree must stay relocatable, so a link may only point at something inside the
+// assembled tree using a relative path that cannot climb out of it. Anything else —
+// an absolute target, a `..` escape, a dangling target — would either break on another
+// machine or silently pull in a file that is not part of the assembly, so it is
+// refused outright instead of being copied. Package-internal links (pnpm's own
+// `node_modules/.bin` style, or a relative link into a sibling directory of the same
+// package) are preserved verbatim.
+// ---------------------------------------------------------------------------
+
+function linkProblem(linkSource, target, sourceRoot) {
+  if (path.isAbsolute(target)) return 'is an absolute target';
+  const resolved = path.resolve(path.dirname(linkSource), target);
+  const relative = path.relative(sourceRoot, resolved);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return 'points outside the assembled tree';
+  return null;
+}
+
+function copySelectedFile(sourceRoot, relative, destRoot) {
+  const from = path.join(sourceRoot, relative);
+  const to = path.join(destRoot, relative);
+  let stat;
+  try {
+    stat = fs.lstatSync(from);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  if (stat.isSymbolicLink()) {
+    const target = fs.readlinkSync(from);
+    const problem = linkProblem(from, target, sourceRoot);
+    if (problem) {
+      refuse(`refusing to ship ${relative}: the link ${problem} (${target})`);
+    }
+    const resolved = path.resolve(path.dirname(from), target);
+    if (!fs.existsSync(resolved)) {
+      refuse(`refusing to ship ${relative}: the link target does not exist (${target})`);
+    }
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.symlinkSync(target, to);
+    return true;
+  }
+  if (!stat.isFile()) {
+    refuse(`refusing to ship ${relative}: it is not a regular file`);
+  }
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+  return true;
+}
+
 function copyRuntime(runtimeRoot, optional, staging, log) {
   const missingRoot = ROOT_FILES.filter((f) => !fs.existsSync(path.join(runtimeRoot, 'dsh-desktop', f)));
   if (missingRoot.length > 0) {
@@ -258,6 +405,30 @@ function copyRuntime(runtimeRoot, optional, staging, log) {
     copyEntry(runtimeRoot, entry, staging);
     log(`runtime ${entry}`);
   }
+
+  // Selected compiled modules only — see LIB_ROOT_FILES / LIB_DESKTOP_FILES / SCRIPT_FILES.
+  const selection = [
+    ['dsh-desktop/lib', LIB_ROOT_FILES, []],
+    ['dsh-desktop/lib/desktop', LIB_DESKTOP_FILES, REQUIRED_LIB.filter((f) => LIB_DESKTOP_FILES.includes(f))],
+    ['dsh-desktop/scripts', SCRIPT_FILES, REQUIRED_SCRIPTS],
+  ];
+  const missingRequired = [];
+  for (const [directory, files, required] of selection) {
+    let copied = 0;
+    for (const file of files) {
+      const relative = path.join(directory, file);
+      if (copySelectedFile(runtimeRoot, relative, staging)) copied += 1;
+      else if (required.includes(file)) missingRequired.push(relative);
+    }
+    log(`runtime ${directory}: ${copied}/${files.length} selected files`);
+  }
+  if (missingRequired.length > 0) {
+    refuse(
+      `--runtime-root is missing required compiled modules: ${missingRequired.join(', ')}\n` +
+        '        Compile the runtime first: npm run build (tsc) in dsh-desktop.',
+    );
+  }
+
   for (const file of ROOT_FILES) {
     const relative = path.join('dsh-desktop', file);
     fs.mkdirSync(path.dirname(path.join(staging, relative)), { recursive: true });
@@ -280,11 +451,14 @@ function writeLauncher(staging, log) {
 // The launcher is a compiled CommonJS entry point; the only thing worth asserting
 // here is that it is a real, non-empty file. Its behaviour is covered by the real
 // entry checks against an actual build.
+//
+// An empty or non-regular launcher is a defect in the inputs, not a mistake in the
+// command line, so it is a refusal (exit 1) — the same class as a missing module.
 function assertLauncherReachable(staging) {
   const launcher = path.join(staging, LAUNCHER);
   const stat = fs.statSync(launcher);
   if (!stat.isFile() || stat.size === 0) {
-    fail(`launcher at ${LAUNCHER} is empty or not a regular file`);
+    refuse(`launcher at ${LAUNCHER} is empty or not a regular file`);
   }
 }
 
@@ -330,6 +504,12 @@ function writeManifest(staging, runtimeRoot, lock, log) {
     launcher: LAUNCHER,
     entry: `node dsh-desktop/scripts/desktop-launch.js`,
     entries: RUNTIME_ENTRIES,
+    selected: {
+      'dsh-desktop/lib': LIB_ROOT_FILES,
+      'dsh-desktop/lib/desktop': LIB_DESKTOP_FILES,
+      'dsh-desktop/scripts': SCRIPT_FILES,
+      'dsh-desktop': ROOT_FILES,
+    },
   };
   const target = path.join(staging, 'stage-manifest.json');
   fs.writeFileSync(target, `${JSON.stringify(manifest, null, 2)}\n`);

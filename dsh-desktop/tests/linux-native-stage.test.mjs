@@ -130,16 +130,100 @@ const ROOT_FILE_NAMES = [
   'router-persona-preset-migrate.js',
 ];
 
+// The compiled modules directly under dsh-desktop/lib. `log.js` and `state.js` are
+// retired paths, so they are absent on purpose — the fixture adds them as noise.
+const LIB_ROOT_FILE_NAMES = ['atomic-json.js', 'bundle-identity.js', 'plugin-copy.js'];
+
+// The compiled modules under dsh-desktop/lib/desktop the assembly ships.
+const LIB_DESKTOP_FILE_NAMES = [
+  'desktop-launch.js',
+  'proc.js',
+  'platform.js',
+  'runtime-paths.js',
+  'environment.js',
+  'profile.js',
+  'full-composition.js',
+  'runtime-patches.js',
+  'boot-server.js',
+  'package-manager.js',
+  'plugin-remove.js',
+  'qt-desktop.js',
+  'qt-entry-probe.js',
+  'plugin-inventory.js',
+  'plugin-inventory-snapshot.js',
+  'welcome-account.js',
+  'guard-box.js',
+  'companion-sync.js',
+  'plugin-ops.js',
+  'install-profile.js',
+  'plugin-sync-registry.js',
+  'lite-skins.js',
+  'file-roots.js',
+  'client-update.js',
+  'update-sources.js',
+  'update-signature.js',
+  'update-platform.js',
+  'update-backup.js',
+  'update-host.js',
+  'update-host-control.js',
+  'update-data-binding.js',
+  'update-package.js',
+  'update-portable.js',
+  'update-portable-lock.js',
+  'update-portable-helper.js',
+  'update-restart.js',
+  'update-linux.js',
+  'update-linux-root.js',
+  'update-linux-helper.js',
+  'update-appimage.js',
+  'update-appimage-helper.js',
+  'update-nsis.js',
+  'update-nsis-helper.js',
+  'update-helper-process.js',
+  'update-process-owners.js',
+  'update-archive.js',
+  'update-portable-archive.ps1',
+];
+
+// The compiled entry points under dsh-desktop/scripts. Everything else in a real
+// checkout there is a build tool, a test harness or a TypeScript source.
+const SCRIPT_FILE_NAMES = [
+  'desktop-launch.js',
+  'eac-cli.js',
+  'patch-session-manage.js',
+  'patch-session-manage-021.js',
+  'patch-deps.js',
+  'onboarding.js',
+  'plugin-manager-patch.js',
+  'environment-diagnose.mjs',
+  'fetch-qt.mjs',
+];
+
 function makeRuntime(root, { withLauncher = true } = {}) {
   writeFile(path.join(root, 'dsh-desktop', 'package.json'), '{"name":"eac-desktop-fixture","version":"0.0.0"}\n');
   writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', 'desktop-launch.js'), '// fixture\n');
   writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', 'runtime-paths.js'), '// fixture\n');
+  // The rest of the allowlist: present so a normal fixture run assembles cleanly. The
+  // fixture deliberately also carries files the allowlist must NOT ship (see
+  // makeRuntimeNoise below), which is what the selection tests assert on.
+  for (const name of LIB_ROOT_FILE_NAMES) {
+    writeFile(path.join(root, 'dsh-desktop', 'lib', name), '// fixture\n');
+  }
+  for (const name of LIB_DESKTOP_FILE_NAMES) {
+    writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', name), '// fixture\n');
+  }
   for (const name of ROOT_FILE_NAMES) {
     writeFile(path.join(root, 'dsh-desktop', name), '// fixture\n');
   }
   writeFile(path.join(root, 'dsh-desktop', 'assets', 'placeholder.txt'), 'assets\n');
   fs.mkdirSync(path.join(root, 'dsh-desktop', 'scripts'), { recursive: true });
-  fs.copyFileSync(FETCH_QT, path.join(root, 'dsh-desktop', 'scripts', 'fetch-qt.mjs'));
+  for (const name of SCRIPT_FILE_NAMES) {
+    // desktop-launch.js is written below (or deliberately omitted); fetch-qt.mjs must
+    // be the real script so the fixture exercises the true fetcher.
+    if (name === 'desktop-launch.js') continue;
+    if (name === 'fetch-qt.mjs') fs.copyFileSync(FETCH_QT, path.join(root, 'dsh-desktop', 'scripts', name));
+    else writeFile(path.join(root, 'dsh-desktop', 'scripts', name), '// fixture\n');
+  }
   if (withLauncher) writeFile(path.join(root, 'dsh-desktop', 'scripts', 'desktop-launch.js'), STUB_LAUNCHER);
   writeFile(path.join(root, 'dsh-desktop', 'vendor', 'node', 'node'), '#!/bin/sh\nexit 0\n');
   fs.chmodSync(path.join(root, 'dsh-desktop', 'vendor', 'node', 'node'), 0o755);
@@ -149,6 +233,27 @@ function makeRuntime(root, { withLauncher = true } = {}) {
   const lock = makeLock({ size: bytes.length, digest: sha256(bytes) });
   writeFile(path.join(root, 'dsh-desktop', 'scripts', 'qt-artifacts.lock.json'), `${JSON.stringify(lock, null, 2)}\n`);
   return { bytes, lock };
+}
+
+// Files a real checkout carries but the assembly must never ship: TypeScript sources
+// next to their compiled output, tests, and development-only scripts.
+const NOISE_FILES = [
+  ['dsh-desktop/lib/desktop/desktop-launch.ts', '// source\n'],
+  ['dsh-desktop/lib/desktop/qt-desktop.ts', '// source\n'],
+  ['dsh-desktop/lib/atomic-json.ts', '// source\n'],
+  ['dsh-desktop/lib/log.js', '// retired module, verify-staged-runtime rejects it\n'],
+  ['dsh-desktop/lib/state.js', '// retired module, verify-staged-runtime rejects it\n'],
+  ['dsh-desktop/scripts/desktop-launch.ts', '// source\n'],
+  ['dsh-desktop/scripts/fetch-kernel.ts', '// source\n'],
+  ['dsh-desktop/scripts/e2e-full.js', '// development script\n'],
+  ['dsh-desktop/scripts/test-runner.js', '// development script\n'],
+  ['dsh-desktop/scripts/seed-builder-cache.ps1', '// development script\n'],
+  ['dsh-desktop/scripts/qt-artifact-verification/t62.md', '// development note\n'],
+  ['dsh-desktop/scripts/npm-runtime/package.json', '{}\n'],
+];
+
+function addNoise(root) {
+  for (const [relative, content] of NOISE_FILES) writeFile(path.join(root, relative), content);
 }
 
 function makeSource(root, lock, bytes) {
@@ -451,6 +556,159 @@ test('cleanup', () => {
   fs.rmSync(path.dirname(SCRATCH_ROOT), { recursive: true, force: true });
   assert.equal(fs.existsSync(path.dirname(SCRATCH_ROOT)), false);
 });
+// A refusal may leave the destination directory itself behind (it is created before the
+// copy starts), but never a partial tree that could be mistaken for a finished one.
+function assertNoUsableTree(dest) {
+  if (!fs.existsSync(dest)) return;
+  assert.deepEqual(fs.readdirSync(dest), [], `refusal left files behind in ${dest}`);
+}
+
+// ---------------------------------------------------------------- selection (F1)
+
+test('selection: only the compiled modules the launcher needs are shipped', () => {
+  const root = scratch('selection');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  addNoise(runtime);
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 0, result.stderr);
+
+  // Every allowlisted file is present...
+  for (const relative of [
+    ...LIB_ROOT_FILE_NAMES.map((n) => path.join('dsh-desktop', 'lib', n)),
+    ...LIB_DESKTOP_FILE_NAMES.map((n) => path.join('dsh-desktop', 'lib', 'desktop', n)),
+    ...SCRIPT_FILE_NAMES.map((n) => path.join('dsh-desktop', 'scripts', n)),
+  ]) {
+    assert.ok(fs.existsSync(path.join(dest, relative)), `expected ${relative}`);
+  }
+
+  // ...and nothing else from those directories came along. In particular no TypeScript
+  // source, no retired module and no development script.
+  for (const [relative] of NOISE_FILES) {
+    assert.equal(fs.existsSync(path.join(dest, relative)), false, `must not ship ${relative}`);
+  }
+
+  // No stray file of any kind under the two selected directories.
+  const shippedLib = listFiles(path.join(dest, 'dsh-desktop', 'lib'));
+  const shippedScripts = listFiles(path.join(dest, 'dsh-desktop', 'scripts'));
+  const allowedLib = new Set([
+    ...LIB_ROOT_FILE_NAMES,
+    ...LIB_DESKTOP_FILE_NAMES.map((n) => path.join('desktop', n)),
+  ]);
+  for (const relative of shippedLib) {
+    assert.ok(allowedLib.has(relative), `unexpected file in the shipped lib: ${relative}`);
+  }
+  const allowedScripts = new Set([...SCRIPT_FILE_NAMES, 'qt-artifacts.lock.json']);
+  for (const relative of shippedScripts) {
+    assert.ok(allowedScripts.has(relative), `unexpected file in the shipped scripts: ${relative}`);
+  }
+
+  const manifest = readJson(path.join(dest, 'stage-manifest.json'));
+  assert.deepEqual(manifest.selected['dsh-desktop/lib/desktop'], LIB_DESKTOP_FILE_NAMES);
+});
+
+function listFiles(root, prefix = '') {
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    const child = prefix ? path.join(prefix, entry.name) : entry.name;
+    if (entry.isDirectory()) out.push(...listFiles(path.join(root, entry.name), child));
+    else out.push(child);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- links (F3)
+
+test('links: a relocatable link that stays inside the tree is preserved', () => {
+  const root = scratch('link-ok');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const target = path.join(runtime, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
+  fs.rmSync(target);
+  fs.symlinkSync('environment.js.orig', target);
+  writeFile(path.join(runtime, 'dsh-desktop', 'lib', 'desktop', 'environment.js.orig'), '// real\n');
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 0, result.stderr);
+  const shipped = path.join(dest, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
+  assert.equal(fs.lstatSync(shipped).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(shipped), 'environment.js.orig');
+});
+
+test('links: an absolute link is refused and leaves no tree behind', () => {
+  const root = scratch('link-abs');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const target = path.join(runtime, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
+  fs.rmSync(target);
+  fs.symlinkSync('/etc/hostname', target);
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /refusing to ship .*environment\.js.*absolute target/);
+  assertNoUsableTree(dest);
+});
+
+test('links: a link escaping the assembled tree is refused', () => {
+  const root = scratch('link-escape');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  writeFile(path.join(root, 'secret.txt'), 'outside the runtime\n');
+  const target = path.join(runtime, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
+  fs.rmSync(target);
+  fs.symlinkSync(path.join('..', '..', '..', '..', 'secret.txt'), target);
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /points outside the assembled tree/);
+  assertNoUsableTree(dest);
+});
+
+test('links: a dangling link is refused', () => {
+  const root = scratch('link-dangling');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const target = path.join(runtime, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
+  fs.rmSync(target);
+  fs.symlinkSync('environment.js.missing', target);
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /the link target does not exist/);
+  assertNoUsableTree(dest);
+});
+
+// ---------------------------------------------------------------- exit codes (F2)
+
+test('an empty launcher is a refusal (exit 1), not a usage error (exit 2)', () => {
+  const root = scratch('empty-launcher');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  writeFile(path.join(runtime, 'dsh-desktop', 'scripts', 'desktop-launch.js'), '');
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^stage-linux: refused: /m);
+  assert.doesNotMatch(result.stderr, /用法|Usage/);
+  assertNoUsableTree(dest);
+});
+
+test('a usage error still exits 2', () => {
+  const root = scratch('usage-code');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const result = run(['--runtime-root', runtime]);
+  assert.equal(result.status, 2);
+});
+
 // ---------------------------------------------------------------- drift
 
 test('the fixture root-module list matches the script that ships it', () => {
@@ -460,6 +718,40 @@ test('the fixture root-module list matches the script that ships it', () => {
   const block = source.slice(source.indexOf('const ROOT_FILES = ['), source.indexOf('];', source.indexOf('const ROOT_FILES = [')));
   const shipped = [...block.matchAll(/'([^']+\.(?:js|json))'/g)].map((m) => m[1]).sort();
   assert.deepEqual(shipped, [...ROOT_FILE_NAMES].sort());
+});
+
+function scriptList(name) {
+  const source = fs.readFileSync(SCRIPT, 'utf8');
+  const marker = `const ${name} = [`;
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1, `the script declares ${name}`);
+  const block = source.slice(start, source.indexOf('];', start));
+  return [...block.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+}
+
+test('the fixture allowlists match the ones the script ships', () => {
+  // Same reason as the root-module drift test: a divergence here would let the
+  // fixtures prove a selection the real script no longer makes.
+  assert.deepEqual(scriptList('LIB_ROOT_FILES').sort(), [...LIB_ROOT_FILE_NAMES].sort());
+  assert.deepEqual(scriptList('LIB_DESKTOP_FILES').sort(), [...LIB_DESKTOP_FILE_NAMES].sort());
+  assert.deepEqual(scriptList('SCRIPT_FILES').sort(), [...SCRIPT_FILE_NAMES].sort());
+});
+
+test('the selection excludes TypeScript sources and development scripts', () => {
+  const shipped = [
+    ...scriptList('LIB_ROOT_FILES'),
+    ...scriptList('LIB_DESKTOP_FILES'),
+    ...scriptList('SCRIPT_FILES'),
+  ];
+  for (const name of shipped) {
+    assert.doesNotMatch(name, /\.ts$/, `${name} is a TypeScript source`);
+  }
+  for (const retired of ['log.js', 'state.js']) {
+    assert.equal(scriptList('LIB_ROOT_FILES').includes(retired), false, `${retired} is a retired path`);
+  }
+  for (const dev of ['e2e-full.js', 'test-runner.js', 'fetch-kernel.ts', 'seed-builder-cache.ps1']) {
+    assert.equal(scriptList('SCRIPT_FILES').includes(dev), false, `${dev} is a build-time script`);
+  }
 });
 
 test('a runtime missing a compiled root module is refused', () => {
