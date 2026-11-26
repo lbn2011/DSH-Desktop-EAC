@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { withAbsolutizedKernelManifests } from '../../tauri-shell/stage-kernel-manifest.mjs';
+import { withAbsolutizedKernelManifests } from './stage-kernel-manifest.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

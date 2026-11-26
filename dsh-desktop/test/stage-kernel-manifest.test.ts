@@ -7,7 +7,8 @@ import test from 'node:test';
 import {
   absolutizeKernelFileReferences,
   withAbsolutizedKernelManifests,
-} from '../../tauri-shell/stage-kernel-manifest.mjs';
+} from '../scripts/stage-kernel-manifest.mjs';
+import * as kernelManifest from '../scripts/stage-kernel-manifest.mjs';
 
 const stageResources = readFileSync(
   new URL('../../tauri-shell/stage-resources.mjs', import.meta.url),
@@ -73,6 +74,33 @@ test('staging blocks lifecycle scripts and explicitly reapplies dependency patch
   assert.doesNotMatch(stageResources, /--ignore-scripts/);
   assert.match(stageResources, /stageProductionNodeModules/);
   assert.match(stageResources, /patch-deps\.js/);
+});
+
+test('the kernel manifest helper lives beside its only product caller', () => {
+  // t154：该模块从 tauri-shell/ 迁入 dsh-desktop/scripts/，成为删除 Rust 壳目录的
+  // 前置条件。ci:install 是每个 CI job 的必经步骤，所以「跑 ci:install 就必须存在
+  // tauri-shell/ 目录」曾是一条产品级耦合。这里把它固化为回归：
+  //   1. 调用方与被调用方同目录，不再跨目录引用 tauri-shell；
+  //   2. 两个导出名保持不变（跨文件契约）。
+  const installer = readFileSync(
+    new URL('../scripts/npm-ci-with-kernel.mjs', import.meta.url),
+    'utf8',
+  );
+  assert.match(installer, /from '\.\/stage-kernel-manifest\.mjs'/, '调用方必须与本模块同目录');
+  assert.doesNotMatch(installer, /tauri-shell/, 'ci:install 不得再依赖 tauri-shell 目录');
+  assert.doesNotMatch(
+    readFileSync(new URL('../scripts/stage-kernel-manifest.mjs', import.meta.url), 'utf8'),
+    /tauri-shell/,
+    '本模块自身不得引用 tauri-shell',
+  );
+});
+
+test('the helper exports exactly the two names the installer contract needs', () => {
+  // 导出面收窄是刻意的：多出来的导出意味着有人开始把壳的职责搬进来。
+  assert.deepEqual(
+    Object.keys(kernelManifest).sort(),
+    ['absolutizeKernelFileReferences', 'withAbsolutizedKernelManifests'],
+  );
 });
 
 function escapeRegex(value: string): string {
