@@ -1,0 +1,473 @@
+// Red/green tests for scripts/stage-linux-native.mjs.
+//
+// Two layers, deliberately kept apart:
+//
+//  * SIMULATED entry: fixture runtimes carry a tiny stand-in for
+//    dsh-desktop/scripts/desktop-launch.js. It reports its own root and argv, so the
+//    tests can prove the assembled tree is executable, relocatable and forwards
+//    arguments — without needing a compiled EAC build on this machine.
+//  * REAL entry: this workspace has no compiled dsh-desktop/lib (the checkout only
+//    ships TypeScript), so the real launcher cannot load; §"real entry" below records
+//    that blocker as an explicit, skipped-with-reason test instead of pretending.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..');
+const SCRIPT = path.join(REPO, 'scripts', 'stage-linux-native.mjs');
+const FETCH_QT = path.join(REPO, 'scripts', 'fetch-qt.mjs');
+
+// Scratch space honours TMPDIR so a constrained runner can keep it on the volume it
+// has room on; nothing here assumes a particular machine layout.
+const SCRATCH_ROOT = path.join(fs.mkdtempSync(path.join(ensureTmpDir(), 'linux-native-stage-')), 'cases');
+
+function ensureTmpDir() {
+  const base = process.env.TMPDIR && process.env.TMPDIR.length > 0 ? process.env.TMPDIR : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  return base;
+}
+
+const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
+
+function scratch(name) {
+  fs.mkdirSync(SCRATCH_ROOT, { recursive: true });
+  return fs.mkdtempSync(path.join(SCRATCH_ROOT, `${name}-`));
+}
+
+function run(args, options = {}) {
+  const result = spawnSync(process.execPath, [SCRIPT, ...args], {
+    encoding: 'utf8',
+    cwd: options.cwd ?? REPO,
+  });
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+}
+
+function writeFile(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+// The stand-in launcher: same contract shape (root derived from __dirname, argv
+// forwarded) with none of the EAC runtime's dependencies.
+const STUB_LAUNCHER = `#!/usr/bin/env node
+'use strict';
+const path = require('node:path');
+const root = path.resolve(__dirname, '..', '..');
+process.stdout.write(JSON.stringify({ root, argv: process.argv.slice(2) }) + '\\n');
+`;
+
+// ---------------------------------------------------------------- fixtures
+
+function elfBytes(size = 64) {
+  const buffer = Buffer.alloc(size, 0x00);
+  ELF_MAGIC.copy(buffer, 0);
+  buffer.fill(0x41, 4);
+  return buffer;
+}
+
+function sha256(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function makeLock({ size, digest, platformStatus = 'verified' }) {
+  return {
+    schemaVersion: 1,
+    provenance: {
+      appCommit: 'a'.repeat(40),
+      addonCommit: 'b'.repeat(40),
+      appRepository: 'fixture/eac-desktop',
+      addonRepository: 'fixture/dsh-qt-napi',
+      testRun: 401,
+      buildRun: 402,
+    },
+    platforms: {
+      'linux-x64': platformStatus === 'verified' ? { status: 'verified' } : { status: 'unavailable', reason: 'fixture' },
+      'macos-arm64': { status: 'unavailable', reason: 'no macOS jobs in this fixture' },
+    },
+    artifacts: [
+      {
+        id: 'linux-x64-app',
+        platform: 'linux-x64',
+        kind: 'app',
+        format: 'elf',
+        file: 'dsh-qt-app',
+        stagedPath: 'dsh-qt-app',
+        artifactName: 'dsh-qt-app-Linux-X64',
+        availability: 'ci-artifact',
+        size,
+        sha256: digest,
+        origin: { run: 'build', runId: 402, artifactId: 9001 },
+      },
+    ],
+  };
+}
+
+// The compiled root modules the launcher's require chain reaches (`runtime-paths.js`
+// loads `../../updater` at module scope). Kept in sync with ROOT_FILES by the
+// "root module list matches the shipped tree" test below.
+const ROOT_FILE_NAMES = [
+  'session-watcher.js',
+  'client-update-defaults.json',
+  'bundle-integrity.js',
+  'stable-port.js',
+  'stream-write-guard.js',
+  'updater.js',
+  'plugin-guard.js',
+  'plugin-updater.js',
+  'plugin-manager-state.js',
+  'builtin-collision.js',
+  'patch-row-heal.js',
+  'profile-module-heal.js',
+  'preset-sync.js',
+  'compact-preset-migrate.js',
+  'router-persona-preset-migrate.js',
+];
+
+function makeRuntime(root, { withLauncher = true } = {}) {
+  writeFile(path.join(root, 'dsh-desktop', 'package.json'), '{"name":"eac-desktop-fixture","version":"0.0.0"}\n');
+  writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', 'desktop-launch.js'), '// fixture\n');
+  writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', 'runtime-paths.js'), '// fixture\n');
+  for (const name of ROOT_FILE_NAMES) {
+    writeFile(path.join(root, 'dsh-desktop', name), '// fixture\n');
+  }
+  writeFile(path.join(root, 'dsh-desktop', 'assets', 'placeholder.txt'), 'assets\n');
+  fs.mkdirSync(path.join(root, 'dsh-desktop', 'scripts'), { recursive: true });
+  fs.copyFileSync(FETCH_QT, path.join(root, 'dsh-desktop', 'scripts', 'fetch-qt.mjs'));
+  if (withLauncher) writeFile(path.join(root, 'dsh-desktop', 'scripts', 'desktop-launch.js'), STUB_LAUNCHER);
+  writeFile(path.join(root, 'dsh-desktop', 'vendor', 'node', 'node'), '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(path.join(root, 'dsh-desktop', 'vendor', 'node', 'node'), 0o755);
+  writeFile(path.join(root, 'dsh-desktop', 'vendor', 'npm', 'bin', 'npm-cli.js'), '// npm\n');
+  writeFile(path.join(root, 'dsh-desktop', 'vendor', 'pnpm', 'bin', 'pnpm.cjs'), '// pnpm\n');
+  const bytes = elfBytes();
+  const lock = makeLock({ size: bytes.length, digest: sha256(bytes) });
+  writeFile(path.join(root, 'dsh-desktop', 'scripts', 'qt-artifacts.lock.json'), `${JSON.stringify(lock, null, 2)}\n`);
+  return { bytes, lock };
+}
+
+function makeSource(root, lock, bytes) {
+  const artifact = lock.artifacts[0];
+  const staged = path.join(root, artifact.artifactName, artifact.stagedPath);
+  writeFile(staged, bytes);
+  return root;
+}
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+// ---------------------------------------------------------------- usage
+
+test('refuses to run without --runtime-root and --dest', () => {
+  const result = run([]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--runtime-root is required/);
+});
+
+test('refuses an unknown flag', () => {
+  const result = run(['--nope']);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown argument --nope/);
+});
+
+test('refuses to fetch Qt without a --source', () => {
+  const root = scratch('usage-src');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const result = run(['--runtime-root', runtime, '--dest', path.join(root, 'out')]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--source is required unless --skip-qt/);
+});
+
+test('--help prints usage and exits 0', () => {
+  const result = run(['--help']);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /stage-linux-native\.mjs --runtime-root DIR/);
+});
+
+// ---------------------------------------------------------------- refusals
+
+test('refuses an incomplete runtime and leaves no destination behind', () => {
+  const root = scratch('incomplete');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  fs.rmSync(path.join(runtime, 'dsh-desktop', 'vendor', 'pnpm'), { recursive: true });
+  const dest = path.join(root, 'out');
+  const source = path.join(root, 'source');
+  makeSource(source, readJson(path.join(runtime, 'dsh-desktop', 'scripts', 'qt-artifacts.lock.json')), elfBytes());
+
+  const result = run(['--runtime-root', runtime, '--source', source, '--dest', dest]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--runtime-root is incomplete, missing: dsh-desktop\/vendor\/pnpm/);
+  assert.equal(fs.existsSync(dest), false);
+});
+
+test('refuses a runtime without a compiled launcher', () => {
+  const root = scratch('no-launcher');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime, { withLauncher: false });
+  const result = run(['--runtime-root', runtime, '--source', root, '--dest', path.join(root, 'out'), '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /has no compiled launcher at dsh-desktop\/scripts\/desktop-launch\.js/);
+});
+
+test('refuses to overwrite a non-empty destination', () => {
+  const root = scratch('occupied');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'out');
+  writeFile(path.join(dest, 'keep.txt'), 'existing\n');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--dest already exists and is not empty/);
+  assert.equal(fs.readFileSync(path.join(dest, 'keep.txt'), 'utf8'), 'existing\n');
+});
+
+test('refuses a symlinked destination', () => {
+  const root = scratch('symlink-dest');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const real = path.join(root, 'real');
+  fs.mkdirSync(real, { recursive: true });
+  const link = path.join(root, 'link');
+  fs.symlinkSync(real, link);
+
+  const result = run(['--runtime-root', runtime, '--dest', link, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--dest is a symlink, refusing/);
+});
+
+test('refuses a missing runtime lock', () => {
+  const root = scratch('no-lock');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  fs.rmSync(path.join(runtime, 'dsh-desktop', 'scripts', 'qt-artifacts.lock.json'));
+  const result = run(['--runtime-root', runtime, '--dest', path.join(root, 'out'), '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Qt artifact lock not found/);
+});
+
+test('accepts an empty destination directory', () => {
+  const root = scratch('empty-dest');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'out');
+  fs.mkdirSync(dest, { recursive: true });
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+// ---------------------------------------------------------------- red: bad Qt input
+
+test('red: a corrupted Qt artifact fails the assembly and leaves no usable tree', () => {
+  const root = scratch('corrupt');
+  const runtime = path.join(root, 'runtime');
+  const { bytes, lock } = makeRuntime(runtime);
+  const source = path.join(root, 'source');
+  makeSource(source, lock, bytes);
+  // Flip one byte after the ELF magic so size still matches but sha256 does not.
+  const staged = path.join(source, lock.artifacts[0].artifactName, lock.artifacts[0].stagedPath);
+  const tampered = Buffer.from(bytes);
+  tampered[16] = 0xff;
+  fs.writeFileSync(staged, tampered);
+
+  const dest = path.join(root, 'out');
+  const result = run(['--runtime-root', runtime, '--source', source, '--dest', dest]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /fetch-qt failed with exit 1/);
+  assert.equal(fs.existsSync(path.join(dest, 'dsh-desktop')), false, 'no partial tree may survive');
+  assert.equal(fs.existsSync(path.join(dest, '.staging')), false, 'staging must be cleaned up');
+});
+
+test('red: a missing Qt artifact fails the assembly', () => {
+  const root = scratch('missing-artifact');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const source = path.join(root, 'empty-source');
+  fs.mkdirSync(source, { recursive: true });
+  const dest = path.join(root, 'out');
+  const result = run(['--runtime-root', runtime, '--source', source, '--dest', dest]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /fetch-qt failed with exit 1/);
+  assert.equal(fs.existsSync(path.join(dest, 'dsh-desktop')), false);
+});
+
+// ---------------------------------------------------------------- green: assembly
+
+test('green: assembles a tree with the lock, the fetcher and the Qt artifacts', () => {
+  const root = scratch('green');
+  const runtime = path.join(root, 'runtime');
+  const { bytes, lock } = makeRuntime(runtime);
+  const source = path.join(root, 'source');
+  makeSource(source, lock, bytes);
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--source', source, '--dest', dest]);
+  assert.equal(result.status, 0, result.stderr);
+
+  for (const relative of [
+    'dsh-desktop/scripts/desktop-launch.js',
+    'dsh-desktop/scripts/qt-artifacts.lock.json',
+    'dsh-desktop/scripts/fetch-qt.mjs',
+    'dsh-desktop/vendor/node/node',
+    'dsh-desktop/vendor/npm/bin/npm-cli.js',
+    'dsh-desktop/vendor/pnpm/bin/pnpm.cjs',
+    'dsh-desktop/vendor/qt/linux-x64/app/dsh-qt-app',
+    'stage-manifest.json',
+  ]) {
+    assert.ok(fs.existsSync(path.join(dest, relative)), `expected ${relative}`);
+  }
+  const stagedQt = fs.readFileSync(path.join(dest, 'dsh-desktop/vendor/qt/linux-x64/app/dsh-qt-app'));
+  assert.deepEqual(stagedQt, bytes, 'staged Qt artifact must be byte-identical to the verified input');
+  const manifest = readJson(path.join(dest, 'stage-manifest.json'));
+  assert.equal(manifest.platform, 'linux-x64');
+  assert.equal(manifest.entry, 'node dsh-desktop/scripts/desktop-launch.js');
+  assert.equal(manifest.runtimeRoot, runtime);
+  assert.equal(fs.existsSync(path.join(dest, '.staging')), false);
+});
+
+test('green: the assembled launcher is executable and forwards arguments', () => {
+  const root = scratch('entry');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'out');
+  assert.equal(run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']).status, 0);
+
+  const launcher = path.join(dest, 'dsh-desktop', 'scripts', 'desktop-launch.js');
+  assert.notEqual(fs.statSync(launcher).mode & 0o111, 0, 'launcher must be executable');
+
+  const result = spawnSync(process.execPath, [launcher, '--json', '--exit-after-ms', '250', '--web'], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const payload = JSON.parse(result.stdout.trim());
+  assert.deepEqual(payload.argv, ['--json', '--exit-after-ms', '250', '--web']);
+  assert.equal(payload.root, dest, 'launcher must resolve its own root from the assembled tree');
+});
+
+test('green: a directory containing spaces works and still runs after being moved', () => {
+  const root = scratch('spaces');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'stage output dir');
+  assert.equal(run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']).status, 0);
+
+  const first = spawnSync(process.execPath, [path.join(dest, 'dsh-desktop', 'scripts', 'desktop-launch.js'), '--json'], {
+    encoding: 'utf8',
+  });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(JSON.parse(first.stdout.trim()).root, dest);
+
+  const moved = path.join(root, 'moved stage dir');
+  fs.renameSync(dest, moved);
+  const manifest = readJson(path.join(moved, 'stage-manifest.json'));
+  assert.equal(manifest.launcher, 'dsh-desktop/scripts/desktop-launch.js');
+
+  const second = spawnSync(process.execPath, [path.join(moved, 'dsh-desktop', 'scripts', 'desktop-launch.js'), '--json'], {
+    encoding: 'utf8',
+  });
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout.trim()).root, moved, 'the tree must be relocatable');
+});
+
+test('--skip-qt assembles the runtime without a Qt cache', () => {
+  const root = scratch('skip-qt');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'out');
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(fs.existsSync(path.join(dest, 'dsh-desktop', 'scripts', 'fetch-qt.mjs')));
+  assert.equal(fs.existsSync(path.join(dest, 'dsh-desktop', 'vendor', 'qt')), false);
+});
+
+test('--dry-run validates inputs without writing anything', () => {
+  const root = scratch('dry-run');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'out');
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt', '--dry-run']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /dry run: inputs valid, nothing written/);
+  assert.equal(fs.existsSync(dest), false);
+});
+
+test('the Qt lock travels with the tree even when the runtime lock differs', () => {
+  const root = scratch('lock-travel');
+  const runtime = path.join(root, 'runtime');
+  const { bytes, lock } = makeRuntime(runtime);
+  // Different content, not just a different path: the shipped lock must be the one
+  // used to fetch, otherwise the installed tree diagnoses its own artifacts as corrupt.
+  const alternateLock = { ...lock, provenance: { ...lock.provenance, appCommit: 'c'.repeat(40) } };
+  const alternate = path.join(root, 'alt-lock', 'qt-artifacts.lock.json');
+  writeFile(alternate, `${JSON.stringify(alternateLock, null, 2)}\n`);
+  const source = path.join(root, 'source');
+  makeSource(source, lock, bytes);
+  const dest = path.join(root, 'out');
+  const result = run(['--runtime-root', runtime, '--source', source, '--dest', dest, '--lock', alternate]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    readJson(path.join(dest, 'dsh-desktop', 'scripts', 'qt-artifacts.lock.json')),
+    alternateLock,
+    'the shipped lock must be the one that was used to fetch',
+  );
+});
+
+// ---------------------------------------------------------------- real entry
+
+test('real entry: the shipped launcher needs a compiled dsh-desktop/lib', () => {
+  // This workspace only carries TypeScript sources; `lib/**/*.js` is gitignored and no
+  // build output exists, so `desktop-launch.js` cannot resolve its require chain here.
+  // Recorded rather than faked: the command below is the one to run against a real build.
+  const compiled = path.join(REPO, 'lib', 'desktop', 'desktop-launch.js');
+  if (!fs.existsSync(compiled)) {
+    const inventory = fs.readdirSync(path.join(REPO, 'lib', 'desktop'));
+    assert.ok(
+      inventory.includes('desktop-launch.ts'),
+      'expected the TypeScript source to be present, which is why no compiled entry exists',
+    );
+    assert.equal(
+      inventory.includes('desktop-launch.js'),
+      false,
+      'if a build output appeared, this test should be upgraded to run the real entry',
+    );
+    return;
+  }
+  // With a compiled lib the real entry must at least answer --help.
+  const result = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'desktop-launch.js'), '--help'], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('cleanup', () => {
+  fs.rmSync(path.dirname(SCRATCH_ROOT), { recursive: true, force: true });
+  assert.equal(fs.existsSync(path.dirname(SCRATCH_ROOT)), false);
+});
+// ---------------------------------------------------------------- drift
+
+test('the fixture root-module list matches the script that ships it', () => {
+  // The assembly script refuses a runtime missing any of these; if the two lists drift
+  // the fixtures would pass while a real assembly silently rejected a good runtime.
+  const source = fs.readFileSync(SCRIPT, 'utf8');
+  const block = source.slice(source.indexOf('const ROOT_FILES = ['), source.indexOf('];', source.indexOf('const ROOT_FILES = [')));
+  const shipped = [...block.matchAll(/'([^']+\.(?:js|json))'/g)].map((m) => m[1]).sort();
+  assert.deepEqual(shipped, [...ROOT_FILE_NAMES].sort());
+});
+
+test('a runtime missing a compiled root module is refused', () => {
+  const root = scratch('no-root-module');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  fs.rmSync(path.join(runtime, 'dsh-desktop', 'updater.js'));
+  const result = run(['--runtime-root', runtime, '--dest', path.join(root, 'out'), '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /missing compiled dsh-desktop modules: updater\.js/);
+});
