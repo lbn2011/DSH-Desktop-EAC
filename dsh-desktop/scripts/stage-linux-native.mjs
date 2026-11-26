@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -158,6 +159,13 @@ const REQUIRED_SCRIPTS = ['desktop-launch.js', 'fetch-qt.mjs'];
 // Present only when the runtime was built for a packaged deployment.
 const OPTIONAL_RUNTIME_ENTRIES = ['dsh-desktop/node_modules'];
 
+// The kernel the default entry boots. `runtime-paths.dshBin()` resolves exactly this
+// specifier out of the application root (`require.resolve('@deepseek-ai/dsh/lib/bin.js')`)
+// whenever no user overlay is usable, and `boot-server.startServer` refuses to start
+// without it. The user overlay lives in `<userDataDir>/agent` and is created by the
+// updater after installation, so it can never stand in for a missing bundled kernel.
+const KERNEL_BIN = path.join('dsh-desktop', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+
 const USAGE = `Usage: node scripts/stage-linux-native.mjs --runtime-root DIR --source DIR --dest DIR [options]
 
 Assemble a relocatable Linux x64 directory from an already-built EAC runtime and
@@ -165,8 +173,9 @@ staged Qt artifacts. Nothing is downloaded, nothing is executed, no source tree 
 copied.
 
   --runtime-root DIR   Built EAC runtime root, i.e. a checkout or build output that
-                       already contains dsh-desktop/lib, dsh-desktop/scripts and the
-                       dsh-desktop/vendor/{node,npm,pnpm} caches.
+                       already contains dsh-desktop/lib, dsh-desktop/scripts, the
+                       dsh-desktop/vendor/{node,npm,pnpm} caches and the bundled kernel
+                       at dsh-desktop/node_modules/@deepseek-ai/dsh/lib/bin.js.
   --source DIR         Staged Qt artifacts, laid out as
                        <DIR>/<artifactName>/<stagedPath> (see qt-artifacts.lock.json).
                        Repeatable.
@@ -291,6 +300,37 @@ function requireRuntime(root) {
   return { launcher, optional: OPTIONAL_RUNTIME_ENTRIES.filter((e) => fs.existsSync(path.join(root, e))) };
 }
 
+// The default entry boots the bundled kernel. Refusing here is the only place the
+// failure is still actionable: after installation the launcher gets as far as
+// `require.resolve` and dies with a module-not-found that says nothing about staging.
+//
+// The user overlay under `<userDataDir>/agent` is not an alternative — it is written by
+// the updater from an already-running install, so a tree shipped without the bundled
+// kernel can never produce one.
+function requireKernel(runtimeRoot) {
+  const bundled = path.join(runtimeRoot, KERNEL_BIN);
+  if (fs.existsSync(bundled)) {
+    // Resolve the way the launcher does: from the application root, which is where
+    // `lib/desktop/runtime-paths.js` calls require.resolve().
+    const from = path.join(runtimeRoot, 'dsh-desktop', 'package.json');
+    try {
+      createRequire(from).resolve('@deepseek-ai/dsh/lib/bin.js');
+    } catch (error) {
+      refuse(
+        `the bundled kernel at ${KERNEL_BIN} does not resolve @deepseek-ai/dsh/lib/bin.js: ${error.message}`,
+      );
+    }
+    return bundled;
+  }
+  refuse(
+    `--runtime-root has no bundled kernel at ${KERNEL_BIN}\n` +
+      '        The default entry resolves @deepseek-ai/dsh/lib/bin.js from the application\n' +
+      '        root; the user overlay (<userDataDir>/agent) cannot replace it because the\n' +
+      '        updater only writes one from an install that already boots.\n' +
+      '        Install the runtime dependencies first: npm ci in dsh-desktop.',
+  );
+}
+
 function requireSources(sources) {
   return sources.map((source) => {
     requireDirectory('--source', source);
@@ -333,30 +373,44 @@ function copyEntry(sourceRoot, relative, destRoot) {
   const from = path.join(sourceRoot, relative);
   const to = path.join(destRoot, relative);
   fs.mkdirSync(path.dirname(to), { recursive: true });
+  // `verbatimSymlinks` is load-bearing: without it cpSync rewrites a relative link
+  // into an absolute path on the build machine, which both breaks relocatability and
+  // pins the tree to a directory that will not exist after installation. Every link
+  // that comes through here is checked against the finished staging tree by
+  // validateStagingLinks() before anything is published.
   fs.cpSync(from, to, {
     recursive: true,
     dereference: false,
+    verbatimSymlinks: true,
     preserveTimestamps: true,
     filter: (src) => path.basename(src) !== '.git',
   });
 }
 
 // ---------------------------------------------------------------------------
-// Symlink policy for the selected files.
+// Symlink policy.
 //
 // The tree must stay relocatable, so a link may only point at something inside the
 // assembled tree using a relative path that cannot climb out of it. Anything else —
-// an absolute target, a `..` escape, a dangling target — would either break on another
-// machine or silently pull in a file that is not part of the assembly, so it is
-// refused outright instead of being copied. Package-internal links (pnpm's own
+// an absolute target, a `..` escape, a dangling target, a cycle — would either break
+// on another machine or silently pull in a file that is not part of the assembly, so
+// it is refused outright instead of being copied. Package-internal links (pnpm's own
 // `node_modules/.bin` style, or a relative link into a sibling directory of the same
 // package) are preserved verbatim.
+//
+// Two checks cooperate and neither guesses:
+//   * the source-side check happens while copying, so an obviously hostile link stops
+//     the run before anything is written;
+//   * validateStagingLinks walks the *finished* staging tree, which is the only place
+//     that can tell whether a link target was actually shipped. A selected file that
+//     points at a sibling that was not selected is dangling in the product even though
+//     it resolved fine in the runtime.
 // ---------------------------------------------------------------------------
 
-function linkProblem(linkSource, target, sourceRoot) {
+function linkProblem(linkSource, target, root) {
   if (path.isAbsolute(target)) return 'is an absolute target';
   const resolved = path.resolve(path.dirname(linkSource), target);
-  const relative = path.relative(sourceRoot, resolved);
+  const relative = path.relative(root, resolved);
   if (relative.startsWith('..') || path.isAbsolute(relative)) return 'points outside the assembled tree';
   return null;
 }
@@ -377,10 +431,9 @@ function copySelectedFile(sourceRoot, relative, destRoot) {
     if (problem) {
       refuse(`refusing to ship ${relative}: the link ${problem} (${target})`);
     }
-    const resolved = path.resolve(path.dirname(from), target);
-    if (!fs.existsSync(resolved)) {
-      refuse(`refusing to ship ${relative}: the link target does not exist (${target})`);
-    }
+    // Whether the target actually ships is decided by validateStagingLinks() against the
+    // finished tree: checking it here would report a cycle or an unselected sibling as
+    // "does not exist" and describe the wrong defect.
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.symlinkSync(target, to);
     return true;
@@ -391,6 +444,53 @@ function copySelectedFile(sourceRoot, relative, destRoot) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.copyFileSync(from, to);
   return true;
+}
+
+// Every symlink in the finished tree, plus a resolution that stays inside it.
+function listLinks(root, prefix = '') {
+  const out = [];
+  for (const entry of fs.readdirSync(path.join(root, prefix), { withFileTypes: true })) {
+    const relative = prefix ? path.join(prefix, entry.name) : entry.name;
+    if (entry.isSymbolicLink()) out.push(relative);
+    else if (entry.isDirectory()) out.push(...listLinks(root, relative));
+  }
+  return out;
+}
+
+// Resolve a link chain inside `root`. Returns the final relative target or a problem.
+function resolveInsideTree(root, relative) {
+  const seen = new Set();
+  let current = relative;
+  for (;;) {
+    if (seen.has(current)) return { problem: 'is a link cycle' };
+    seen.add(current);
+    const full = path.join(root, current);
+    let stat;
+    try {
+      stat = fs.lstatSync(full);
+    } catch (error) {
+      if (error.code === 'ENOENT') return { problem: 'targets a path that is not in the assembled tree' };
+      throw error;
+    }
+    if (!stat.isSymbolicLink()) return { resolved: current };
+    const target = fs.readlinkSync(full);
+    if (path.isAbsolute(target)) return { problem: `is an absolute target (${target})` };
+    const next = path.relative(root, path.resolve(path.dirname(full), target));
+    if (next === '' || next.startsWith('..') || path.isAbsolute(next)) {
+      return { problem: `points outside the assembled tree (${target})` };
+    }
+    current = next;
+  }
+}
+
+function validateStagingLinks(staging, log) {
+  const links = listLinks(staging);
+  for (const relative of links) {
+    const result = resolveInsideTree(staging, relative);
+    if (result.problem) refuse(`refusing to publish ${relative}: the link ${result.problem}`);
+  }
+  log(`links ${links.length} checked inside the tree`);
+  return links;
 }
 
 function copyRuntime(runtimeRoot, optional, staging, log) {
@@ -531,6 +631,9 @@ function selfCheck(staging, expectQt) {
     'dsh-desktop/vendor/node/node',
     'dsh-desktop/vendor/npm/bin/npm-cli.js',
     'dsh-desktop/vendor/pnpm/bin/pnpm.cjs',
+    // The default entry resolves this out of the application root; without it the tree
+    // installs cleanly and then fails at first boot, which is the worst place to learn.
+    KERNEL_BIN,
   ];
   for (const relative of required) {
     const full = path.join(staging, relative);
@@ -563,10 +666,12 @@ function main(argv) {
   const sources = opts.skipQt ? [] : requireSources(opts.sources);
   const dest = requireDest(opts.dest);
   const runtime = requireRuntime(runtimeRoot);
+  const kernel = requireKernel(runtimeRoot);
   const lock = requireLock(runtimeRoot, opts.lock);
   log(`runtime root ${runtimeRoot}`);
   log(`destination ${dest}`);
   log(`lock ${lock}`);
+  log(`kernel ${path.relative(runtimeRoot, kernel)}`);
 
   if (opts.dryRun) {
     log('dry run: inputs valid, nothing written');
@@ -584,6 +689,10 @@ function main(argv) {
     if (!opts.skipQt) fetchQt(staging, sources, lock, log);
     writeManifest(staging, runtimeRoot, lock, log);
     selfCheck(staging, !opts.skipQt);
+    // Every link is judged against the finished tree, not against the runtime it came
+    // from: this is the only point where "the target was actually shipped" is knowable.
+    // Nothing is published unless the whole tree passes.
+    validateStagingLinks(staging, log);
     // Move the staged children into the destination, then drop the staging dir.
     for (const entry of fs.readdirSync(staging)) {
       fs.renameSync(path.join(staging, entry), path.join(dest, entry));

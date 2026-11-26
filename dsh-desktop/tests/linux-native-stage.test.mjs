@@ -199,6 +199,20 @@ const SCRIPT_FILE_NAMES = [
   'fetch-qt.mjs',
 ];
 
+// The bundled kernel the default entry resolves out of the application root. The
+// fixture writes a real (if empty) package so `createRequire(...).resolve()` in the
+// script takes the same path a installed tree does.
+const KERNEL_PACKAGE = 'dsh-desktop/node_modules/@deepseek-ai/dsh';
+const KERNEL_BIN = path.join(KERNEL_PACKAGE, 'lib', 'bin.js');
+
+function writeKernel(root, { omitBin = false } = {}) {
+  writeFile(
+    path.join(root, KERNEL_PACKAGE, 'package.json'),
+    `${JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.0.1', main: 'lib/bin.js' }, null, 2)}\n`,
+  );
+  if (!omitBin) writeFile(path.join(root, KERNEL_PACKAGE, 'lib', 'bin.js'), '// kernel\n');
+}
+
 function makeRuntime(root, { withLauncher = true } = {}) {
   writeFile(path.join(root, 'dsh-desktop', 'package.json'), '{"name":"eac-desktop-fixture","version":"0.0.0"}\n');
   writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', 'desktop-launch.js'), '// fixture\n');
@@ -229,6 +243,7 @@ function makeRuntime(root, { withLauncher = true } = {}) {
   fs.chmodSync(path.join(root, 'dsh-desktop', 'vendor', 'node', 'node'), 0o755);
   writeFile(path.join(root, 'dsh-desktop', 'vendor', 'npm', 'bin', 'npm-cli.js'), '// npm\n');
   writeFile(path.join(root, 'dsh-desktop', 'vendor', 'pnpm', 'bin', 'pnpm.cjs'), '// pnpm\n');
+  writeKernel(root);
   const bytes = elfBytes();
   const lock = makeLock({ size: bytes.length, digest: sha256(bytes) });
   writeFile(path.join(root, 'dsh-desktop', 'scripts', 'qt-artifacts.lock.json'), `${JSON.stringify(lock, null, 2)}\n`);
@@ -626,17 +641,81 @@ test('links: a relocatable link that stays inside the tree is preserved', () => 
   const root = scratch('link-ok');
   const runtime = path.join(root, 'runtime');
   makeRuntime(runtime);
+  // Both ends of the link are selected files, so the text survives verbatim and the
+  // target is present in the product.
   const target = path.join(runtime, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
   fs.rmSync(target);
-  fs.symlinkSync('environment.js.orig', target);
-  writeFile(path.join(runtime, 'dsh-desktop', 'lib', 'desktop', 'environment.js.orig'), '// real\n');
+  fs.symlinkSync('platform.js', target);
   const dest = path.join(root, 'out');
 
   const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
   assert.equal(result.status, 0, result.stderr);
   const shipped = path.join(dest, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
   assert.equal(fs.lstatSync(shipped).isSymbolicLink(), true);
-  assert.equal(fs.readlinkSync(shipped), 'environment.js.orig');
+  assert.equal(fs.readlinkSync(shipped), 'platform.js', 'the link text must stay relative and unchanged');
+  assert.equal(
+    fs.readlinkSync(shipped).includes(root),
+    false,
+    'the link must not be pinned to the build machine',
+  );
+  assert.equal(fs.existsSync(path.join(shipped)), true, 'the link must resolve inside the assembled tree');
+});
+
+test('links: a chain of relative links resolves inside the assembled tree', () => {
+  const root = scratch('link-chain');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dir = path.join(runtime, 'dsh-desktop', 'lib', 'desktop');
+  // environment.js -> lite-skins.js -> file-roots.js, all selected, all present in the
+  // product. None of the three is in REQUIRED_LIB, so replacing them is legal input.
+  fs.rmSync(path.join(dir, 'environment.js'));
+  fs.rmSync(path.join(dir, 'lite-skins.js'));
+  fs.symlinkSync('lite-skins.js', path.join(dir, 'environment.js'));
+  fs.symlinkSync('file-roots.js', path.join(dir, 'lite-skins.js'));
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 0, result.stderr);
+  const shipped = path.join(dest, 'dsh-desktop', 'lib', 'desktop', 'environment.js');
+  assert.equal(fs.readlinkSync(shipped), 'lite-skins.js');
+  assert.equal(fs.readFileSync(shipped, 'utf8'), '// fixture\n', 'the chain must resolve to the real file');
+});
+
+test('links: a link whose target was not selected is refused before publishing', () => {
+  // The link resolves fine in the runtime and passes the source-side check; only the
+  // finished tree can tell that the target was never shipped. Publishing it would put a
+  // dangling link in the product.
+  const root = scratch('link-unshipped');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dir = path.join(runtime, 'dsh-desktop', 'lib', 'desktop');
+  fs.rmSync(path.join(dir, 'environment.js'));
+  writeFile(path.join(dir, 'environment.js.orig'), '// not on the allowlist\n');
+  fs.symlinkSync('environment.js.orig', path.join(dir, 'environment.js'));
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /refusing to publish .*environment\.js.*not in the assembled tree/);
+  assertNoUsableTree(dest);
+  assert.equal(fs.existsSync(path.join(dir, 'environment.js.orig')), true, 'the source must be left alone');
+});
+
+test('links: a cycle between selected files is refused', () => {
+  const root = scratch('link-cycle');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dir = path.join(runtime, 'dsh-desktop', 'lib', 'desktop');
+  fs.rmSync(path.join(dir, 'environment.js'));
+  fs.rmSync(path.join(dir, 'lite-skins.js'));
+  fs.symlinkSync('lite-skins.js', path.join(dir, 'environment.js'));
+  fs.symlinkSync('environment.js', path.join(dir, 'lite-skins.js'));
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /refusing to publish .*is a link cycle/);
+  assertNoUsableTree(dest);
 });
 
 test('links: an absolute link is refused and leaves no tree behind', () => {
@@ -681,7 +760,9 @@ test('links: a dangling link is refused', () => {
 
   const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /the link target does not exist/);
+  // A link whose target is absent from the runtime and a link whose target was merely
+  // not selected are the same defect in the product, so they share one report.
+  assert.match(result.stderr, /refusing to publish .*environment\.js.*not in the assembled tree/);
   assertNoUsableTree(dest);
 });
 
@@ -762,4 +843,108 @@ test('a runtime missing a compiled root module is refused', () => {
   const result = run(['--runtime-root', runtime, '--dest', path.join(root, 'out'), '--skip-qt']);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing compiled dsh-desktop modules: updater\.js/);
+});
+
+// ---------------------------------------------------------------- bundled kernel (F4)
+
+test('a runtime without the bundled kernel is refused with an actionable message', () => {
+  // The default entry resolves @deepseek-ai/dsh/lib/bin.js out of the application root.
+  // Without it the tree installs cleanly and dies at first boot, so staging must refuse.
+  const root = scratch('no-kernel');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  fs.rmSync(path.join(runtime, KERNEL_PACKAGE), { recursive: true, force: true });
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /has no bundled kernel at dsh-desktop\/node_modules\/@deepseek-ai\/dsh\/lib\/bin\.js/);
+  assert.match(result.stderr, /userDataDir.*cannot replace it/);
+  assertNoUsableTree(dest);
+});
+
+test('a kernel whose bin.js is missing is refused, not silently shipped', () => {
+  const root = scratch('kernel-no-bin');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  fs.rmSync(path.join(runtime, KERNEL_PACKAGE, 'lib', 'bin.js'));
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /has no bundled kernel/);
+  assertNoUsableTree(dest);
+});
+
+test('the kernel is copied into the assembled tree and is listed as required', () => {
+  const root = scratch('kernel-present');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 0, result.stderr);
+  const shipped = path.join(dest, KERNEL_PACKAGE, 'lib', 'bin.js');
+  assert.equal(fs.existsSync(shipped), true, 'the bundled kernel must be in the product');
+  assert.match(result.stdout, /kernel dsh-desktop\/node_modules\/@deepseek-ai\/dsh\/lib\/bin\.js/);
+});
+
+// --------------------------------------------------- whole-directory entries (F1/F3)
+
+test('links inside a wholesale entry keep their text and resolve in the tree', () => {
+  const root = scratch('entry-link-ok');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const vendorNode = path.join(runtime, 'dsh-desktop', 'vendor', 'node');
+  fs.symlinkSync('node', path.join(vendorNode, 'node-alias'));
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 0, result.stderr);
+  const shipped = path.join(dest, 'dsh-desktop', 'vendor', 'node', 'node-alias');
+  assert.equal(fs.lstatSync(shipped).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(shipped), 'node', 'cpSync must not rewrite the link into an absolute path');
+});
+
+test('an absolute link inside a wholesale entry is refused before publishing', () => {
+  // vendor/ is copied as a whole directory, so the per-file policy never sees this link;
+  // only the finished-tree walk catches it.
+  const root = scratch('entry-link-abs');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const vendorNode = path.join(runtime, 'dsh-desktop', 'vendor', 'node');
+  fs.rmSync(path.join(vendorNode, 'node'));
+  fs.symlinkSync('/bin/sh', path.join(vendorNode, 'node'));
+  const dest = path.join(root, 'out');
+
+  const result = run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /refusing to publish .*vendor\/node\/node.*absolute target/);
+  assertNoUsableTree(dest);
+  assert.equal(fs.readlinkSync(path.join(vendorNode, 'node')), '/bin/sh', 'the source must be left alone');
+});
+
+// ------------------------------------------------- relocatable entry without sources
+
+test('the tree boots after the fixture source is gone and the tree is renamed', () => {
+  // The product must not depend on the runtime directory it was assembled from, in
+  // either its link text or its resolved dependency graph.
+  const root = scratch('relocate');
+  const runtime = path.join(root, 'runtime');
+  makeRuntime(runtime);
+  const dest = path.join(root, 'assembled');
+  assert.equal(run(['--runtime-root', runtime, '--dest', dest, '--skip-qt']).status, 0);
+
+  fs.rmSync(runtime, { recursive: true, force: true });
+  const renamed = path.join(root, 'renamed tree');
+  fs.renameSync(dest, renamed);
+
+  const elsewhere = fs.mkdtempSync(path.join(root, 'cwd-'));
+  const result = spawnSync(process.execPath, [path.join(renamed, 'dsh-desktop', 'scripts', 'desktop-launch.js'), '--json'], {
+    encoding: 'utf8',
+    cwd: elsewhere,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout.trim()).root, renamed);
+  assert.equal(fs.existsSync(path.join(renamed, KERNEL_BIN)), true, 'the kernel must travel with the tree');
 });

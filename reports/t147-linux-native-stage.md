@@ -41,13 +41,18 @@ cd <dest>
 1. 校验输入：运行时目录存在且非符号链接；必需的运行时条目齐全；编译后的启动器存在；
    `dsh-desktop/` 顶层 15 个编译根模块齐全——`runtime-paths.js` 在模块加载期就
    `require('../../updater')`，缺任何一个都会在打印 `--help` 之前崩掉。
+1b. 校验内置内核：`dsh-desktop/node_modules/@deepseek-ai/dsh/lib/bin.js` 必须存在，且以
+   `dsh-desktop/package.json` 为基准做一次 `createRequire(...).resolve()`——这是默认入口
+   实际解析内核的方式（见 §2.3）。缺则拒绝，不留成品。
 2. 校验目的地：不存在、或存在但为空目录；是符号链接一律拒绝；非空一律拒绝，不覆盖。
 2b. `lib/` 与 `scripts/` **不整目录复制**：只按三份显式白名单选文件（见 §2.1）。
 3. 全部写入 `<dest>/.staging`，最后逐项 `rename` 进 `<dest>`；任一步失败就删掉
    `.staging` 并清空 `<dest>`，**不留下看起来能用的半成品**。
 4. 复制 Qt 取件脚本与**实际使用的**版本锁进 `dsh-desktop/scripts/`。
 5. 调 `fetch-qt.mjs` 取 Qt 锁定产物到 `<dest>/dsh-desktop/vendor/qt`（离线，只读源目录）。
-6. 自检（启动器、锁、取件脚本、`vendor/{node,npm,pnpm}`、Qt 缓存、`vendor/node/node` 可执行位）。
+6. 自检（启动器、锁、取件脚本、`vendor/{node,npm,pnpm}`、内置内核、Qt 缓存、
+   `vendor/node/node` 可执行位）。
+6b. **发布前校验整棵 staging 的符号链接**（见 §2.2）：只有整棵树都通过才 rename 进成品。
 7. 写 `stage-manifest.json`（生成时间、平台、运行时根、所用锁、入口命令）。
 
 Qt 取件复用既有 `fetch-qt.mjs`，因此大小、SHA-256、容器魔数、符号链接、路径逃逸这些
@@ -83,15 +88,48 @@ Qt 取件复用既有 `fetch-qt.mjs`，因此大小、SHA-256、容器魔数、�
 
 ### 2.2 符号链接
 
-产物必须可搬移，所以链接只允许指向装配树内部、且必须用相对目标：
+产物必须可搬移，所以链接只允许指向装配树内部、且必须用相对目标。校验分两处协作：
 
-- 相对目标且解析后仍在 `--runtime-root` 之内 → 原样保留（`symlinkSync(target, to)`）。
-- 绝对目标 → 拒绝（`the link is an absolute target`）。
-- 相对但解析后落到运行时根之外 → 拒绝（`points outside the assembled tree`）。
-- 目标不存在 → 拒绝（`the link target does not exist`）。
-- 链接本身指向非普通文件（目录、设备等）之外的异常形态 → 拒绝。
+- **复制时（源树侧）**：绝对目标或解析后越出运行时根 → 立即拒绝，什么都没写。
+- **发布前（成品侧）**：`validateStagingLinks()` 遍历整棵 staging 的每一个链接，沿链在
+  **装配树内**逐跳解析。目标不在成品里、绝对目标、越界、**成环**、非普通文件 → 拒绝。
 
-拒绝一律走 `stage-linux: refused:` + exit 1，且 `<dest>` 不留可用成品。
+两处都不能省：源树侧的检查在写之前就拦住明显敌意的输入；成品侧才是唯一能回答「这个
+目标到底装没装进去」的地方——一个链接在运行时里解析正常，但它指向的兄弟文件不在白名单
+里，装进产物就是悬挂链接。
+
+细则：
+
+- 相对目标且链尾落在装配树内的普通文件 → 原样保留链接文本（`symlinkSync(target, to)`）。
+- 绝对目标 → 拒绝（`is an absolute target`）。
+- 相对但解析后落到树外 → 拒绝（`points outside the assembled tree`）。
+- 目标不在装配树内（未选中或本来就不存在）→ 拒绝（`targets a path that is not in the
+  assembled tree`）。
+- 链接成环 → 拒绝（`is a link cycle`）。
+- 整体复制的条目（`vendor/*`、`assets`、`node_modules`）内部的链接由成品侧统一检查，且
+  `cpSync` 带 `verbatimSymlinks: true`——否则 Node 会把相对链接改写成构建机绝对路径，
+  产物既不可搬移又被钉死在一台机器的目录布局上（已实测：不加该选项时
+  `sub/real.txt` 变成 `<绝对路径>/src/sub/real.txt`）。
+
+拒绝一律走 `stage-linux: refused:` + exit 1，且 `<dest>` 不留可用成品（staging 被删、
+目的地被清空）。被拒绝的链接**不会**被解引用后复制，源目录也不改动。
+
+### 2.3 内置内核（默认入口的硬依赖）
+
+默认入口启动的 dsh 内核是从**应用根**解析的：
+`lib/desktop/runtime-paths.js` 的 `dshBin()` 在没有可用 overlay 时执行
+`require.resolve('@deepseek-ai/dsh/lib/bin.js')`，`boot-server` 的 `startServer()` 拿它的
+返回值去 spawn。因此装配必须保证 `dsh-desktop/node_modules/@deepseek-ai/dsh/lib/bin.js`
+在成品里，且能从 `dsh-desktop/package.json` 解析到。
+
+overlay **不是替代方案**：它的路径是 `<userDataDir>/agent/node_modules/...`
+（`updater.js` 的 `overlayBinPath`），由升级器在**已经能启动**的安装上写入；一个从没装过
+内核的树永远不会产生 overlay。
+
+所以 `node_modules` 从「可选条目」提升为**必需**：缺失时装配直接拒绝（exit 1），文案说明
+overlay 不能替代、并指向 `npm ci`。这与 Tauri 侧既有口径一致——`tauri-shell/stage-resources.mjs`
+本来就在 `node_modules` 不存在时直接报错。自检清单也把内核列为必需项，等价地在成品侧再
+把关一次。
 
 ## 3. 系统 Qt 依赖边界
 
@@ -120,7 +158,7 @@ Node `v22.19.0`。
 
 | 命令 | 结果 |
 | --- | --- |
-| `node --test dsh-desktop/tests/linux-native-stage.test.mjs` | exit 0，31/31 pass，0 fail / 0 skipped |
+| `node --test dsh-desktop/tests/linux-native-stage.test.mjs` | exit 0，40/40 pass，0 fail / 0 skipped |
 | `git diff --check` | exit 0 |
 | 真实装配（`--runtime-root` = 已编译运行时，`--lock` = t141 锁，`--source` = 取件源） | exit 0，Qt 缓存 5 件（app/addon/archive×2/plugin） |
 | 装配树内 `desktop-launch.js --help` | exit 0，打印用法 |
@@ -140,10 +178,20 @@ Node `v22.19.0`。
   绝对链接一例失败（30 pass / 1 fail）；恢复后 31/31。
 - 把空启动器改回 `fail()` → `an empty launcher is a refusal (exit 1), not a usage error
   (exit 2)` 失败（30 pass / 1 fail）；改回 `refuse()` 后 31/31。
+- 去掉 `cpSync` 的 `verbatimSymlinks: true` → `links inside a wholesale entry keep their text
+  and resolve in the tree` 失败（39 pass / 1 fail）：链接文本被改写成构建机绝对路径。恢复后
+  40/40。
+- 去掉 `validateStagingLinks(staging, log)` 调用 → 四例失败（36 pass / 4 fail）：未选中目标、
+  环、悬空、`vendor/` 内绝对链接。恢复后 40/40。
+- 把 `requireKernel(runtimeRoot)` 换成直接拼路径（不做解析校验）→ 两例失败（38 pass / 2
+  fail）：缺内置内核、内核缺 `bin.js` 都被放行到成品。恢复后 40/40。
+- 去掉 `resolveInsideTree` 的成环检测 → `links: a cycle between selected files is refused`
+  **挂死**（测试进程 30 s 后被 SIGKILL，退出码 137），不是干净的断言失败：没有该守卫时
+  链接遍历本身不终止。恢复后 40/40。这条例外说明该守卫同时是防挂死措施，不只是分类器。
 
 ## 5. 测试覆盖
 
-`dsh-desktop/tests/linux-native-stage.test.mjs`，31 例：
+`dsh-desktop/tests/linux-native-stage.test.mjs`，40 例：
 
 - 用法：缺参数、未知参数、缺 `--source`、`--help`、退出码 2（5 例）
 - 拒绝：运行时不全、无编译启动器、缺编译根模块、目的地非空、目的地是符号链接、缺锁、
@@ -153,7 +201,13 @@ Node `v22.19.0`。
   目录 + 重命名后仍可运行、`--skip-qt`、`--dry-run`、发布实际使用的锁（6 例）
 - 选择：只装白名单文件、产物里不得出现 `.ts`/retired/开发脚本、`lib` 与 `scripts` 下不得
   出现清单外文件、manifest 记录所选清单（4 例）
-- 链接：可搬移相对链接保留、绝对链接拒绝、逃逸拒绝、悬空拒绝（4 例）
+- 链接（选中文件）：可搬移相对链接保留、绝对链接拒绝、逃逸拒绝、悬空拒绝、合法链接链、
+  目标未选中 → 拒绝、成环 → 拒绝（7 例）
+- 链接（整目录条目）：`vendor/` 内相对链接保留文本、绝对链接发布前拒绝（2 例）
+- 内核：缺内置内核 → 拒绝并给出可执行文案、内核缺 `bin.js` → 拒绝、有效布局下内核进产物
+  且出现在日志（3 例）
+- 可搬移入口：移走 fixture 源目录 + 改名输出树 + 从其他工作目录启动默认启动器，断言
+  `root` 指向新位置且内核随树走（1 例）
 - 结构：空目录可接受、fixture 两份清单与脚本逐项一致（防漂移 ×2）、白名单不含源码、真实
   入口的前提（6 例）
 
@@ -177,11 +231,19 @@ fixture 的清单与脚本里的 `ROOT_FILES`、`LIB_ROOT_FILES`、`LIB_DESKTOP_
 - **未在纯净目标机验证**：真实入口只在开发机（已装 Qt 6.8.2 与 Node 工具链）跑通，
   未在只装了 Qt 运行库的最小发行版上验证缺件表现。
 - **未验证 Windows/macOS**：装配入口按 Linux x64 实现，跨平台未做。
-- **符号链接只覆盖白名单内的文件**：如果某个被装配的文件是链接，按 §2.2 的规则处理；
-  但整目录条目（`vendor/*`、`assets`、可选的 `node_modules`）仍走 `cpSync(dereference:false)`，
-  它们内部的链接不受这套校验约束。真实运行时里这些目录没有越界链接，但这条边界没有
-  用 fixture 证明过。
-- **只做了 fixture 红绿**：本轮的 F1/F3 修复没有重跑 1.3 GB 的真实装配（磁盘只剩 1.1 GB），
-  真实入口的结论来自修复前的同一份装配树；选择逻辑不改变入口行为，但「修复后重新装配
-  一次再跑真实入口」没有做。
+- **符号链接已覆盖整棵树**：白名单文件由复制时校验，整目录条目（`vendor/*`、`assets`、
+  `node_modules`）由发布前对成品树的遍历统一校验，且 `cpSync` 带 `verbatimSymlinks: true`
+  保留相对链接文本。两层都由 fixture 证明（合法相对链接保留、`vendor/` 内绝对链接被拒）。
+  未覆盖的是**硬链接**（`lstatSync` 只判 `isSymbolicLink()`，硬链接按普通文件复制成独立
+  inode）和链接指向的目录。
+- **只做了 fixture 红绿**：本轮的 F1–F4 修复没有重跑 1.3 GB 的真实装配（磁盘只剩 1.1 GB），
+  真实入口的结论来自修复前的同一份装配树。
+- **`node_modules` 需求来自静态阅读 + 真实树解析**：判定它必需的依据是
+  `runtime-paths.js` 的 `dshBin()` 走 `require.resolve('@deepseek-ai/dsh/lib/bin.js')`、
+  `boot-server` 拿它 spawn，以及在真实运行时上 `createRequire(...)` 确实解析成功；
+  **没有**实际删掉 `node_modules` 再启动一次来观察首启失败——那需要一份可写的真实装配树，
+  磁盘不允许。fixture 覆盖的是「装配脚本在当前布局下拒绝/放行」这一半。
+- **fixture 与真实启动证据严格分开**：40 例里只有 2 例触及真实入口（既有的「真实入口的
+  前提」与本节说明的那例），其余用替身启动器；替身启动器只验证「树可执行、可搬移、参数
+  转发」，不验证 dsh 内核能跑起来。真实入口的运行证据在 §4 单列。
 - 本任务未联网、未安装依赖、未推送、未清理任何用户数据。
