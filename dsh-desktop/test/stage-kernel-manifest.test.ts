@@ -10,10 +10,10 @@ import {
 } from '../scripts/stage-kernel-manifest.mjs';
 import * as kernelManifest from '../scripts/stage-kernel-manifest.mjs';
 
-const stageResources = readFileSync(
-  new URL('../../tauri-shell/stage-resources.mjs', import.meta.url),
-  'utf8',
-);
+// t156：本用例集只覆盖内核清单工具本身（纯字符串替换 + 清单临时改写/还原）。
+// 「装配期不得跑 npm ci」「补丁必须重放」这类断言读的是 tauri-shell/stage-resources.mjs，
+// 属于打包脚本的离线契约，已整体迁到 stage-resources-offline.test.ts —— 那里仍读真实
+// 脚本。这样本文件不再触碰旧壳目录，没有 tauri-shell/ 时也能独立通过（t155 F1）。
 
 test('staging manifest uses one absolute kernel root for root and transitive overrides', () => {
   const source = JSON.stringify({
@@ -62,18 +62,6 @@ test('kernel manifest rewrite is restored after success and failure', () => {
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
-});
-
-test('staging blocks lifecycle scripts and explicitly reapplies dependency patches', () => {
-  // P0 修订（ADR 0004）：装配不再在 staged 树里跑 npm ci —— lockfile 中
-  // file:vendor/kernel 条目的 integrity 与磁盘 tarball 不一致，npm ci 必然
-  // EINTEGRITY，并在回滚时撞 EPERM。生产依赖改为从 dsh-desktop/node_modules
-  // 离线复制（stage-node-modules.mjs），因此「禁止生命周期脚本」这条约束
-  // 改为断言：装配路径里不存在任何 npm 安装调用，且补丁仍显式重放。
-  assert.doesNotMatch(stageResources, /execSync\(\s*[`'"]npm (ci|install)/, '不得在装配期执行 npm ci/install');
-  assert.doesNotMatch(stageResources, /--ignore-scripts/);
-  assert.match(stageResources, /stageProductionNodeModules/);
-  assert.match(stageResources, /patch-deps\.js/);
 });
 
 test('the kernel manifest helper lives beside its only product caller', () => {
