@@ -188,15 +188,61 @@ function writeKernel(root, { omitBin = false } = {}) {
   if (!omitBin) writeFile(path.join(root, KERNEL_BIN), '// kernel\n');
 }
 
+// The compiled modules in a real runtime tree still contain the relative requires of their
+// sources, and the assembler walks them to decide what the first launch needs. Writing the
+// same specifiers into the fixture keeps that walk honest instead of letting it see a
+// graph of inert comment lines.
+function sourceSpecifiers(relativeModule) {
+  // REPO is dsh-desktop itself, while the payload paths below are runtime-relative.
+  const repoRelative = relativeModule.replace(/^dsh-desktop[\\/]/, '');
+  const stem = repoRelative.replace(/\.(js|cjs|mjs)$/, '');
+  const candidates = [path.join(REPO, `${stem}.ts`), path.join(REPO, `${stem}.js`), path.join(REPO, `${stem}.mjs`)];
+  const source = candidates.find((file) => fs.existsSync(file));
+  if (source === undefined) return [];
+  const text = fs.readFileSync(source, 'utf8');
+  const specifiers = new Set();
+  const patterns = [
+    /require\(\s*["'](\.{1,2}\/[^"']*)["']\s*\)/g,
+    /from\s+["'](\.{1,2}\/[^"']*)["']/g,
+    /import\(\s*["'](\.{1,2}\/[^"']*)["']\s*\)/g,
+  ];
+  for (const pattern of patterns) {
+    pattern.lastIndex = 0;
+    let match;
+    while ((match = pattern.exec(text)) !== null) specifiers.add(match[1]);
+  }
+  return [...specifiers].sort();
+}
+
+function fixtureModule(relativeModule) {
+  const requires = sourceSpecifiers(relativeModule)
+    .map((specifier) => `require(${JSON.stringify(specifier)});\n`)
+    .join('');
+  return `// fixture\n${requires}`;
+}
+
 function makeRuntime(root, { withLauncher = true } = {}) {
   writeFile(path.join(root, 'dsh-desktop', 'package.json'), '{"name":"eac-desktop-fixture","version":"0.0.0"}\n');
-  writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', 'desktop-launch.js'), '// fixture\n');
-  writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', 'runtime-paths.js'), '// fixture\n');
-  for (const name of LIB_ROOT_FILE_NAMES) writeFile(path.join(root, 'dsh-desktop', 'lib', name), '// fixture\n');
-  for (const name of LIB_DESKTOP_FILE_NAMES) {
-    writeFile(path.join(root, 'dsh-desktop', 'lib', 'desktop', name), '// fixture\n');
+  writeFile(
+    path.join(root, 'dsh-desktop', 'lib', 'desktop', 'desktop-launch.js'),
+    fixtureModule('dsh-desktop/lib/desktop/desktop-launch.js'),
+  );
+  writeFile(
+    path.join(root, 'dsh-desktop', 'lib', 'desktop', 'runtime-paths.js'),
+    fixtureModule('dsh-desktop/lib/desktop/runtime-paths.js'),
+  );
+  for (const name of LIB_ROOT_FILE_NAMES) {
+    writeFile(path.join(root, 'dsh-desktop', 'lib', name), fixtureModule(path.join('dsh-desktop', 'lib', name)));
   }
-  for (const name of ROOT_FILE_NAMES) writeFile(path.join(root, 'dsh-desktop', name), '// fixture\n');
+  for (const name of LIB_DESKTOP_FILE_NAMES) {
+    writeFile(
+      path.join(root, 'dsh-desktop', 'lib', 'desktop', name),
+      fixtureModule(path.join('dsh-desktop', 'lib', 'desktop', name)),
+    );
+  }
+  for (const name of ROOT_FILE_NAMES) {
+    writeFile(path.join(root, 'dsh-desktop', name), fixtureModule(path.join('dsh-desktop', name)));
+  }
   writeFile(path.join(root, 'dsh-desktop', 'assets', 'placeholder.txt'), 'assets\n');
   fs.mkdirSync(path.join(root, 'dsh-desktop', 'scripts'), { recursive: true });
   for (const name of SCRIPT_FILE_NAMES) {
@@ -204,7 +250,7 @@ function makeRuntime(root, { withLauncher = true } = {}) {
     // the real script so the fixture exercises the true fetcher.
     if (name === 'desktop-launch.js') continue;
     if (name === 'fetch-qt.mjs') fs.copyFileSync(FETCH_QT, path.join(root, 'dsh-desktop', 'scripts', name));
-    else writeFile(path.join(root, 'dsh-desktop', 'scripts', name), '// fixture\n');
+    else writeFile(path.join(root, 'dsh-desktop', 'scripts', name), fixtureModule(path.join('dsh-desktop', 'scripts', name)));
   }
   if (withLauncher) writeFile(path.join(root, 'dsh-desktop', 'scripts', 'desktop-launch.js'), STUB_LAUNCHER);
   // A Linux build output carries a POSIX node here. It must not reach a Windows payload.
@@ -877,6 +923,73 @@ test('--dry-run validates every input without writing anything', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /dry run: inputs valid, nothing written/);
   assert.equal(fs.existsSync(dest), false);
+});
+
+// A refusal may leave an empty `--dest` behind, because the destination is created before
+// staging starts, but it must never leave payload files in it.
+function assertNothingPublished(dest) {
+  assert.deepEqual(fs.existsSync(dest) ? listTree(dest) : [], [], 'a refused run must not publish a payload');
+  assert.equal(fs.existsSync(path.join(dest, '.staging')), false, 'a refusal must discard the staging tree');
+}
+
+// ------------------------------------------------- startup closure (t160 F2)
+
+// The check that used to guard this read a hand-written list, so a payload could ship
+// without `plugin-inventory-snapshot.js` — a module `lib/desktop/desktop-launch.ts` imports
+// statically — and the installed app died on first start with MODULE_NOT_FOUND.
+test('red: a payload missing the launcher dependency plugin-inventory-snapshot.js is refused', () => {
+  const kase = fullCase('closure-snapshot');
+  fs.rmSync(path.join(kase.runtime, 'dsh-desktop', 'lib', 'desktop', 'plugin-inventory-snapshot.js'));
+  const dest = path.join(kase.root, 'dest');
+  const result = run(stageArgs(kase, dest));
+  assert.equal(result.status, 1, `expected a refusal, got ${result.status}\n${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /is missing required compiled modules/);
+  assert.match(result.stderr, /dsh-desktop\/lib\/desktop\/plugin-inventory-snapshot\.js/);
+  assert.match(result.stderr, /required by dsh-desktop\/lib\/desktop\/desktop-launch\.js/);
+  assertNothingPublished(dest);
+});
+
+// The dependency of a dependency counts as well; a name list cannot keep up with that.
+test('red: a payload missing a module two hops from the entry is refused by name', () => {
+  const kase = fullCase('closure-transitive');
+  fs.rmSync(path.join(kase.runtime, 'dsh-desktop', 'lib', 'bundle-identity.js'));
+  const dest = path.join(kase.root, 'dest');
+  const result = run(stageArgs(kase, dest));
+  assert.equal(result.status, 1, `expected a refusal, got ${result.status}\n${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /dsh-desktop\/lib\/bundle-identity\.js/);
+  assert.match(result.stderr, /required by dsh-desktop\/lib\//);
+  assertNothingPublished(dest);
+});
+
+// Not every allowlisted module is a startup dependency: update-linux.js cannot be reached
+// from the Windows launcher, so its absence is reported but not fatal.
+test('green: a module outside the startup graph may be absent and is named as optional', () => {
+  const kase = fullCase('closure-optional');
+  fs.rmSync(path.join(kase.runtime, 'dsh-desktop', 'lib', 'desktop', 'update-linux.js'));
+  const dest = path.join(kase.root, 'dest');
+  const result = run(stageArgs(kase, dest));
+  assert.equal(result.status, 0, result.stderr);
+  const closure = result.stdout.match(/startup closure: (\d+) modules reachable/);
+  assert.ok(closure, 'the assembler has to report the graph it walked');
+  assert.ok(Number(closure[1]) >= 15, `expected the real startup graph, saw ${closure[1]} modules`);
+  assert.match(result.stdout, /optional and absent: .*update-linux\.js/);
+  assert.equal(fs.existsSync(path.join(dest, 'dsh-desktop', 'lib', 'desktop', 'update-linux.js')), false);
+});
+
+// Drift the other way: if the launcher starts requiring a module the allowlist does not
+// ship, the payload would be incomplete even though every listed file was copied.
+test('red: a launcher dependency the allowlist does not ship is refused', () => {
+  const kase = fullCase('closure-drift');
+  writeFile(path.join(kase.runtime, 'dsh-desktop', 'lib', 'not-on-the-list.js'), 'module.exports = {};\n');
+  fs.appendFileSync(
+    path.join(kase.runtime, 'dsh-desktop', 'lib', 'desktop', 'desktop-launch.js'),
+    "require('../not-on-the-list');\n",
+  );
+  const dest = path.join(kase.root, 'dest');
+  const result = run(stageArgs(kase, dest));
+  assert.equal(result.status, 1, `expected a refusal, got ${result.status}\n${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /does not ship: .*dsh-desktop\/lib\/not-on-the-list\.js/);
+  assertNothingPublished(dest);
 });
 
 // ---------------------------------------------------------------- drift

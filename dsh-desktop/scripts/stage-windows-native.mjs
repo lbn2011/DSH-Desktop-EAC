@@ -180,6 +180,21 @@ const REQUIRED_LIB = [
 
 const REQUIRED_SCRIPTS = ['desktop-launch.js', 'fetch-qt.mjs'];
 
+// Which compiled modules the first start cannot do without is not a matter of taste
+// either. The installer stub runs `dsh-desktop/scripts/desktop-launch.js`, which requires
+// the lib entry, which requires the rest; a file in that graph that is missing from the
+// payload fails the very first launch with MODULE_NOT_FOUND. The graph is therefore walked
+// over the runtime tree being packaged — the bytes that actually ship — instead of a
+// hand-maintained list that can fall behind. (t160 F2: a payload without
+// `plugin-inventory-snapshot.js` passed a list-based check and was published, while
+// `desktop-launch.ts` imports it statically.)
+const LAUNCH_ENTRIES = [
+  path.join('dsh-desktop', 'scripts', 'desktop-launch.js'),
+  path.join('dsh-desktop', 'lib', 'desktop', 'desktop-launch.js'),
+];
+const MODULE_SUFFIXES = ['', '.js', '.cjs', '.mjs'];
+const LAUNCH_SUFFIX = '.js';
+
 const OPTIONAL_RUNTIME_ENTRIES = ['dsh-desktop/node_modules'];
 
 const KERNEL_BIN = path.join('dsh-desktop', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
@@ -583,6 +598,125 @@ function requireDestFile(staging, relative, what) {
 }
 
 // ---------------------------------------------------------------------------
+// Startup closure: what the first launch really needs, read off the runtime tree.
+// ---------------------------------------------------------------------------
+
+function posixRelative(from, to) {
+  return path.relative(from, to).split(path.sep).join('/');
+}
+
+// Literal relative specifiers only. A computed require (`require('./' + name)`) cannot be
+// seen without executing the module, so it is out of scope for this walk and is called out
+// in the record instead of being guessed at.
+function relativeSpecifiers(source) {
+  const specifiers = new Set();
+  const patterns = [
+    /require\(\s*["'](\.{1,2}\/[^"']*)["']\s*\)/g,
+    /from\s+["'](\.{1,2}\/[^"']*)["']/g,
+    /import\(\s*["'](\.{1,2}\/[^"']*)["']\s*\)/g,
+  ];
+  for (const pattern of patterns) {
+    pattern.lastIndex = 0;
+    let match;
+    while ((match = pattern.exec(source)) !== null) specifiers.add(match[1]);
+  }
+  return [...specifiers].sort();
+}
+
+// Resolve the way Node would for a compiled commonjs tree, without running anything.
+function resolveSpecifier(runtimeRoot, fromRelative, specifier) {
+  const base = path.resolve(path.dirname(path.join(runtimeRoot, fromRelative)), specifier);
+  const candidates = [...MODULE_SUFFIXES.map((suffix) => base + suffix), path.join(base, 'index.js')];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  }
+  return { missing: `${base}${LAUNCH_SUFFIX}` };
+}
+
+// Is this runtime-relative path a file the allowlist above already ships?
+function shippedByAllowlist(relative) {
+  const prefix = 'dsh-desktop/';
+  if (!relative.startsWith(prefix)) return false;
+  const tail = relative.slice(prefix.length);
+  if (!tail.includes('/')) return ROOT_FILES.includes(tail);
+  const directories = [
+    ['lib/desktop/', LIB_DESKTOP_FILES],
+    ['lib/', LIB_ROOT_FILES],
+    ['scripts/', SCRIPT_FILES],
+  ];
+  for (const [directory, files] of directories) {
+    if (tail.startsWith(directory)) return files.includes(tail.slice(directory.length));
+  }
+  return false;
+}
+
+// One line per file, naming every module that asked for it — a file required by three
+// modules must not be reported three times.
+function noteRequirer(collected, file, requirer) {
+  if (!collected.has(file)) collected.set(file, new Set());
+  collected.get(file).add(requirer);
+}
+
+function describeRequirements(collected) {
+  return [...collected.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([file, requisitors]) => `${file} (required by ${[...requisitors].sort().join(', ')})`)
+    .join('; ');
+}
+
+// Walk the entries over the runtime tree. Returns the modules that must be present; a
+// specifier that resolves to nothing, or to a file the allowlist does not ship, is a
+// refusal rather than a warning — both mean the payload cannot start.
+function startupClosure(runtimeRoot, log) {
+  const present = LAUNCH_ENTRIES.filter((entry) => fs.existsSync(path.join(runtimeRoot, entry)));
+  if (present.length === 0) {
+    refuse(
+      '--runtime-root has no launcher entry: expected at least one of ' +
+        `${LAUNCH_ENTRIES.map((entry) => posixRelative(runtimeRoot, path.join(runtimeRoot, entry))).join(' or ')}\n` +
+        '        Compile the runtime first: npm run build (tsc) in dsh-desktop.',
+    );
+  }
+  const visited = new Set();
+  const missing = new Map();
+  const unshipped = new Map();
+  const queue = [...present];
+  while (queue.length > 0) {
+    const current = posixRelative(runtimeRoot, path.join(runtimeRoot, queue.shift()));
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const source = fs.readFileSync(path.join(runtimeRoot, current), 'utf8');
+    for (const specifier of relativeSpecifiers(source)) {
+      const resolved = resolveSpecifier(runtimeRoot, current, specifier);
+      if (typeof resolved !== 'string') {
+        noteRequirer(missing, posixRelative(runtimeRoot, resolved.missing), current);
+        continue;
+      }
+      const relative = posixRelative(runtimeRoot, resolved);
+      if (!shippedByAllowlist(relative)) {
+        noteRequirer(unshipped, relative, current);
+        continue;
+      }
+      if (!visited.has(relative)) queue.push(relative);
+    }
+  }
+  if (missing.size > 0) {
+    refuse(
+      `--runtime-root is missing required compiled modules: ${describeRequirements(missing)}\n` +
+        '        Compile the runtime first: npm run build (tsc) in dsh-desktop.',
+    );
+  }
+  if (unshipped.size > 0) {
+    refuse(
+      `the launcher requires modules the allowlist does not ship: ${describeRequirements(unshipped)}\n` +
+        '        Add them to ROOT_FILES, LIB_ROOT_FILES, LIB_DESKTOP_FILES or SCRIPT_FILES.',
+    );
+  }
+  const members = [...visited].sort();
+  log(`startup closure: ${members.length} modules reachable from ${present.length} entry(ies)`);
+  return members;
+}
+
+// ---------------------------------------------------------------------------
 // Runtime copy: the same allowlist discipline as the Linux entry, minus
 // dsh-desktop/vendor/node (see RUNTIME_ENTRIES).
 // ---------------------------------------------------------------------------
@@ -600,20 +734,41 @@ function copyRuntime(runtimeRoot, optional, staging, log) {
     log(`runtime ${entry}`);
   }
 
+  // Every module the launcher reaches at load time has to be in the payload, whether or
+  // not a hand-written list happened to name it (t160 F2).
+  const startup = startupClosure(runtimeRoot, log);
+  const requiredIn = (directory) =>
+    startup.filter((member) => member.startsWith(`${directory}/`)).map((member) => member.slice(directory.length + 1));
+  const union = (listed, walked) => [...new Set([...listed, ...walked])].sort();
+  const requiredLibRoot = requiredIn('dsh-desktop/lib').filter((file) => LIB_ROOT_FILES.includes(file));
+  const requiredLibDesktop = requiredIn('dsh-desktop/lib/desktop').filter((file) => LIB_DESKTOP_FILES.includes(file));
+  const requiredScripts = requiredIn('dsh-desktop/scripts').filter((file) => SCRIPT_FILES.includes(file));
+
   const selection = [
-    ['dsh-desktop/lib', LIB_ROOT_FILES, []],
-    ['dsh-desktop/lib/desktop', LIB_DESKTOP_FILES, REQUIRED_LIB.filter((f) => LIB_DESKTOP_FILES.includes(f))],
-    ['dsh-desktop/scripts', SCRIPT_FILES, REQUIRED_SCRIPTS],
+    ['dsh-desktop/lib', LIB_ROOT_FILES, requiredLibRoot],
+    [
+      'dsh-desktop/lib/desktop',
+      LIB_DESKTOP_FILES,
+      union(
+        REQUIRED_LIB.filter((f) => LIB_DESKTOP_FILES.includes(f)),
+        requiredLibDesktop,
+      ),
+    ],
+    ['dsh-desktop/scripts', SCRIPT_FILES, union(REQUIRED_SCRIPTS, requiredScripts)],
   ];
   const missingRequired = [];
   for (const [directory, files, required] of selection) {
     let copied = 0;
+    const optional = [];
     for (const file of files) {
       const relative = path.join(directory, file);
       if (copySelectedFile(runtimeRoot, relative, staging)) copied += 1;
       else if (required.includes(file)) missingRequired.push(relative);
+      else optional.push(file);
     }
-    log(`runtime ${directory}: ${copied}/${files.length} selected files`);
+    const needed = files.filter((file) => required.includes(file)).length;
+    log(`runtime ${directory}: ${copied}/${files.length} selected files (${needed} required at startup)`);
+    if (optional.length > 0) log(`runtime ${directory}: optional and absent: ${optional.join(', ')}`);
   }
   if (missingRequired.length > 0) {
     refuse(
