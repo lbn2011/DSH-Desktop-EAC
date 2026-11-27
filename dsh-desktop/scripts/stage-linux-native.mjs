@@ -18,6 +18,21 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+import {
+  RefusalError,
+  UsageError,
+  absolute,
+  commitStaging,
+  copyEntry,
+  copySelectedFile,
+  discardStaging,
+  fail,
+  refuse,
+  requireDest,
+  requireDirectory,
+  validateStagingLinks,
+} from './stage-native-common.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLATFORM = 'linux-x64';
 const LAUNCHER = path.join('dsh-desktop', 'scripts', 'desktop-launch.js');
@@ -188,20 +203,9 @@ copied.
 
 Exit codes: 0 assembled, 1 refused (nothing usable left behind), 2 usage.`;
 
-// Usage errors are about how the script was called (exit 2). Refusals are about the
-// inputs themselves — an incomplete runtime, an occupied destination (exit 1), which is
-// what a wrapper script needs to tell apart.
-function fail(message) {
-  throw new UsageError(message);
-}
-
-function refuse(message) {
-  throw new RefusalError(message);
-}
-
-class UsageError extends Error {}
-
-class RefusalError extends Error {}
+// Usage errors, refusals, destination handling and the copy/link helpers live in
+// stage-native-common.mjs: the Windows entry obeys the same rules, so a second copy of
+// them would be a second place to get relocatability wrong.
 
 function parseArgs(argv) {
   const opts = {
@@ -257,24 +261,9 @@ function parseArgs(argv) {
   return opts;
 }
 
-function absolute(p) {
-  return path.resolve(process.cwd(), p);
-}
-
 // ---------------------------------------------------------------------------
 // Input validation. Every check runs before anything is written.
 // ---------------------------------------------------------------------------
-
-function requireDirectory(label, dir) {
-  let stat;
-  try {
-    stat = fs.lstatSync(dir);
-  } catch (error) {
-    refuse(`${label} does not exist: ${dir}`);
-  }
-  if (stat.isSymbolicLink()) refuse(`${label} is a symlink, refusing: ${dir}`);
-  if (!stat.isDirectory()) refuse(`${label} is not a directory: ${dir}`);
-}
 
 function requireRuntime(root) {
   requireDirectory('--runtime-root', root);
@@ -338,24 +327,6 @@ function requireSources(sources) {
   });
 }
 
-function requireDest(dest) {
-  const resolved = absolute(dest);
-  let stat = null;
-  try {
-    stat = fs.lstatSync(resolved);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  if (stat === null) return resolved;
-  if (stat.isSymbolicLink()) refuse(`--dest is a symlink, refusing: ${resolved}`);
-  if (!stat.isDirectory()) refuse(`--dest exists and is not a directory: ${resolved}`);
-  const entries = fs.readdirSync(resolved);
-  if (entries.length > 0) {
-    refuse(`--dest already exists and is not empty, refusing to overwrite: ${resolved}`);
-  }
-  return resolved;
-}
-
 function requireLock(runtimeRoot, explicit) {
   const candidates = explicit ? [absolute(explicit)] : [path.join(runtimeRoot, 'dsh-desktop', 'scripts', 'qt-artifacts.lock.json')];
   for (const candidate of candidates) {
@@ -369,129 +340,9 @@ function requireLock(runtimeRoot, explicit) {
 // after every step succeeded, so a failed run never leaves a usable-looking tree.
 // ---------------------------------------------------------------------------
 
-function copyEntry(sourceRoot, relative, destRoot) {
-  const from = path.join(sourceRoot, relative);
-  const to = path.join(destRoot, relative);
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  // `verbatimSymlinks` is load-bearing: without it cpSync rewrites a relative link
-  // into an absolute path on the build machine, which both breaks relocatability and
-  // pins the tree to a directory that will not exist after installation. Every link
-  // that comes through here is checked against the finished staging tree by
-  // validateStagingLinks() before anything is published.
-  fs.cpSync(from, to, {
-    recursive: true,
-    dereference: false,
-    verbatimSymlinks: true,
-    preserveTimestamps: true,
-    filter: (src) => path.basename(src) !== '.git',
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Symlink policy.
-//
-// The tree must stay relocatable, so a link may only point at something inside the
-// assembled tree using a relative path that cannot climb out of it. Anything else —
-// an absolute target, a `..` escape, a dangling target, a cycle — would either break
-// on another machine or silently pull in a file that is not part of the assembly, so
-// it is refused outright instead of being copied. Package-internal links (pnpm's own
-// `node_modules/.bin` style, or a relative link into a sibling directory of the same
-// package) are preserved verbatim.
-//
-// Two checks cooperate and neither guesses:
-//   * the source-side check happens while copying, so an obviously hostile link stops
-//     the run before anything is written;
-//   * validateStagingLinks walks the *finished* staging tree, which is the only place
-//     that can tell whether a link target was actually shipped. A selected file that
-//     points at a sibling that was not selected is dangling in the product even though
-//     it resolved fine in the runtime.
-// ---------------------------------------------------------------------------
-
-function linkProblem(linkSource, target, root) {
-  if (path.isAbsolute(target)) return 'is an absolute target';
-  const resolved = path.resolve(path.dirname(linkSource), target);
-  const relative = path.relative(root, resolved);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return 'points outside the assembled tree';
-  return null;
-}
-
-function copySelectedFile(sourceRoot, relative, destRoot) {
-  const from = path.join(sourceRoot, relative);
-  const to = path.join(destRoot, relative);
-  let stat;
-  try {
-    stat = fs.lstatSync(from);
-  } catch (error) {
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  }
-  if (stat.isSymbolicLink()) {
-    const target = fs.readlinkSync(from);
-    const problem = linkProblem(from, target, sourceRoot);
-    if (problem) {
-      refuse(`refusing to ship ${relative}: the link ${problem} (${target})`);
-    }
-    // Whether the target actually ships is decided by validateStagingLinks() against the
-    // finished tree: checking it here would report a cycle or an unselected sibling as
-    // "does not exist" and describe the wrong defect.
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.symlinkSync(target, to);
-    return true;
-  }
-  if (!stat.isFile()) {
-    refuse(`refusing to ship ${relative}: it is not a regular file`);
-  }
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.copyFileSync(from, to);
-  return true;
-}
-
-// Every symlink in the finished tree, plus a resolution that stays inside it.
-function listLinks(root, prefix = '') {
-  const out = [];
-  for (const entry of fs.readdirSync(path.join(root, prefix), { withFileTypes: true })) {
-    const relative = prefix ? path.join(prefix, entry.name) : entry.name;
-    if (entry.isSymbolicLink()) out.push(relative);
-    else if (entry.isDirectory()) out.push(...listLinks(root, relative));
-  }
-  return out;
-}
-
-// Resolve a link chain inside `root`. Returns the final relative target or a problem.
-function resolveInsideTree(root, relative) {
-  const seen = new Set();
-  let current = relative;
-  for (;;) {
-    if (seen.has(current)) return { problem: 'is a link cycle' };
-    seen.add(current);
-    const full = path.join(root, current);
-    let stat;
-    try {
-      stat = fs.lstatSync(full);
-    } catch (error) {
-      if (error.code === 'ENOENT') return { problem: 'targets a path that is not in the assembled tree' };
-      throw error;
-    }
-    if (!stat.isSymbolicLink()) return { resolved: current };
-    const target = fs.readlinkSync(full);
-    if (path.isAbsolute(target)) return { problem: `is an absolute target (${target})` };
-    const next = path.relative(root, path.resolve(path.dirname(full), target));
-    if (next === '' || next.startsWith('..') || path.isAbsolute(next)) {
-      return { problem: `points outside the assembled tree (${target})` };
-    }
-    current = next;
-  }
-}
-
-function validateStagingLinks(staging, log) {
-  const links = listLinks(staging);
-  for (const relative of links) {
-    const result = resolveInsideTree(staging, relative);
-    if (result.problem) refuse(`refusing to publish ${relative}: the link ${result.problem}`);
-  }
-  log(`links ${links.length} checked inside the tree`);
-  return links;
-}
+// Symlink policy (linkProblem / copySelectedFile / listLinks / resolveInsideTree /
+// validateStagingLinks) lives in stage-native-common.mjs — see the comment block there
+// for why both a source-side and a finished-tree check are needed.
 
 function copyRuntime(runtimeRoot, optional, staging, log) {
   const missingRoot = ROOT_FILES.filter((f) => !fs.existsSync(path.join(runtimeRoot, 'dsh-desktop', f)));
@@ -694,21 +545,12 @@ function main(argv) {
     // Nothing is published unless the whole tree passes.
     validateStagingLinks(staging, log);
     // Move the staged children into the destination, then drop the staging dir.
-    for (const entry of fs.readdirSync(staging)) {
-      fs.renameSync(path.join(staging, entry), path.join(dest, entry));
-    }
-    fs.rmdirSync(staging);
+    commitStaging(dest, staging);
     committed = true;
     log(`assembled ${dest}`);
     return 0;
   } finally {
-    if (!committed) {
-      fs.rmSync(staging, { recursive: true, force: true });
-      // Leave the destination empty rather than holding a partial tree.
-      for (const entry of fs.readdirSync(dest)) {
-        fs.rmSync(path.join(dest, entry), { recursive: true, force: true });
-      }
-    }
+    if (!committed) discardStaging(dest, staging);
   }
 }
 
