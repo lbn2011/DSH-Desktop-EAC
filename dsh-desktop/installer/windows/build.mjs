@@ -18,7 +18,7 @@
 // Windows, because it only needs Node and makensis on PATH.
 //
 // Usage: build.mjs --payload <dir> --out <file> [--version <v>] [--work <dir>]
-//                  [--makensis <path>] [--stub-only] [--dry-run]
+//                  [--makensis <path>] [--license <file>] [--stub-only] [--dry-run]
 // Exit codes: 0 built (or dry run), 1 refused/failed, 2 usage.
 
 import fs from 'node:fs';
@@ -40,6 +40,10 @@ const STAGE_PLATFORM = 'windows-x64';
 // The Qt deployment ships its own icon when the NSIS contribution is available; the stub
 // falls back to the stock icon when it is not, so a Windows build without that path works.
 const DEFAULT_ICON = '/usr/share/nsis/Contrib/Graphics/Icons/nsis3-install-alt.ico';
+// The licence page must show the product's own install notice, not whichever licence file
+// sorts first. The staged licence set also carries third-party notices (Qt, Node, npm); they
+// ship with the payload but are not the page a first-time user reads.
+const PRODUCT_LICENSE = '安装许可说明.txt';
 
 const USAGE = `usage: build.mjs --payload <staged dir> --out <file> [options]
 
@@ -48,6 +52,7 @@ const USAGE = `usage: build.mjs --payload <staged dir> --out <file> [options]
   --version <v>       version shown to the user (default: payload dsh-desktop/package.json)
   --work <dir>        keep generated files and the makensis log here
   --makensis <path>   makensis to run (default: $MAKENSIS or makensis on PATH)
+  --license <file>    licence page text (default: the staged ${PRODUCT_LICENSE})
   --stub-only         build the launcher stub (EAC-Qt.exe) instead of the installer
   --dry-run           validate the payload and print the plan; compile nothing
   --help              this text
@@ -79,7 +84,7 @@ function parseArgs(argv) {
     dryRun: false,
     help: false,
   };
-  const takesValue = new Set(['--payload', '--out', '--version', '--work', '--makensis']);
+  const takesValue = new Set(['--payload', '--out', '--version', '--work', '--makensis', '--license']);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (takesValue.has(arg)) {
@@ -90,6 +95,7 @@ function parseArgs(argv) {
       else if (arg === '--out') opts.out = value;
       else if (arg === '--version') opts.version = value;
       else if (arg === '--work') opts.work = value;
+      else if (arg === '--license') opts.license = value;
       else opts.makensis = value;
     } else if (arg === '--stub-only') opts.stubOnly = true;
     else if (arg === '--dry-run') opts.dryRun = true;
@@ -258,7 +264,7 @@ function derivePlan(payload, opts) {
   const qt = deriveQt(payload, manifest);
 
   // The licence page is compiled into the installer, so its file has to be named now.
-  const license = deriveLicense(payload, manifest);
+  const license = deriveLicense(payload, manifest, opts);
 
   const version = deriveVersion(payload, manifest, opts.version);
   const out = requireOut(opts, payload, installerStub);
@@ -287,23 +293,35 @@ function derivePlan(payload, opts) {
   };
 }
 
-function deriveLicense(payload, manifest) {
-  const staged = (manifest.fixedInputs ?? []).filter((entry) => entry.role === 'license');
-  const candidates = staged.length > 0
-    ? staged.map((entry) => requirePayloadPath(payload, 'fixedInputs[license].dest', entry.dest))
-    : null;
-  if (candidates !== null && candidates.length === 1) return path.join(payload, ...candidates[0].split('/'));
+function deriveLicense(payload, manifest, opts) {
+  if (opts.license !== undefined) {
+    const chosen = path.resolve(opts.license);
+    const relative = path.relative(payload, chosen);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      refuse(`--license must point inside the payload: ${chosen}`);
+    }
+    if (!fs.existsSync(chosen)) refuse(`--license does not exist: ${chosen}`);
+    if (!fs.lstatSync(chosen).isFile()) refuse(`--license is not a regular file: ${chosen}`);
+    return chosen;
+  }
 
-  // Fall back to the licences directory the assembler fills: deterministic pick, so two
-  // builds of the same tree compile the same page.
-  const dir = path.join(payload, 'licenses');
-  if (!fs.existsSync(dir)) refuse(`no licence text in the payload: neither fixedInputs[role=license] nor licenses/`);
-  const texts = fs
-    .readdirSync(dir)
-    .filter((name) => /\.(txt|md|rtf)$/i.test(name))
-    .sort();
-  if (texts.length === 0) refuse(`licenses/ in the payload has no .txt/.md/.rtf licence text`);
-  return path.join(dir, texts[0]);
+  const staged = (manifest.fixedInputs ?? []).filter((entry) => entry.role === 'license');
+  const resolved = staged.map((entry) => requirePayloadPath(payload, 'fixedInputs[license].dest', entry.dest));
+  const matches = resolved.filter((relative) => relative.split('/').pop() === PRODUCT_LICENSE);
+  if (matches.length === 1) return path.join(payload, ...matches[0].split('/'));
+  if (matches.length > 1) {
+    refuse(`the payload stages ${matches.length} licence files named ${PRODUCT_LICENSE}: ${matches.join(', ')}`);
+  }
+
+  // The assembler may also fill licenses/ without a fixed input; accept the notice there.
+  const fallback = path.join(payload, 'licenses', PRODUCT_LICENSE);
+  if (fs.existsSync(fallback) && fs.lstatSync(fallback).isFile()) return fallback;
+
+  refuse(
+    `the installer page needs the product install notice ${PRODUCT_LICENSE}, but the payload stages none: ` +
+      `${resolved.length === 0 ? 'no fixedInputs[role=license] at all' : resolved.join(', ')}; ` +
+      `add it as a fixed input or pass --license`,
+  );
 }
 
 function deriveVersion(payload, manifest, override) {

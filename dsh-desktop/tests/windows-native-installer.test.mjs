@@ -376,6 +376,7 @@ function makeFixedInputs(root) {
     'vc_redist.x64.exe': peBytes(2048),
     'licenses/Qt-LGPL-3.0-only.txt': Buffer.from('Qt LGPL fixture licence\n'),
     'licenses/Node-LICENSE.txt': Buffer.from('Node fixture licence\n'),
+    'licenses/安装许可说明.txt': Buffer.from('EAC Qt 安装许可说明（夹具）\n', 'utf8'),
     'README-安装与测试.txt': Buffer.from('安装说明\n', 'utf8'),
   };
   const entries = [];
@@ -468,6 +469,7 @@ const BUNDLED_NODE = 'dsh-desktop/vendor/node/node.exe';
 const ENTRY = 'dsh-desktop/scripts/desktop-launch.js';
 const QT_CACHE = 'dsh-desktop/vendor/qt/windows-x64';
 const OWNED = '.eac-qt-owned.txt';
+const PRODUCT_LICENSE = '安装许可说明.txt';
 
 function buildRun(args) {
   const result = spawnSync(process.execPath, [BUILD, ...args], { encoding: 'utf8', cwd: REPO });
@@ -666,6 +668,65 @@ test('build.mjs accepts the manifest the assembler writes, untouched', () => {
   assert.equal(plan.entry, ENTRY);
   assert.equal(plan.qtCache, QT_CACHE);
   assert.equal(plan.appId, APP_ID);
+});
+
+test('the licence page shows the product install notice, not the first licence file', () => {
+  const { dest } = stagedPayload();
+  const { plan } = dryRun(dest);
+  assert.equal(plan.license.split(path.sep).pop(), PRODUCT_LICENSE);
+  const define = plan.defines.find((entry) => entry.startsWith('-DEAC_LICENSE_FILE='));
+  assert.ok(define, 'the plan must inject the licence page path');
+  assert.ok(define.endsWith(PRODUCT_LICENSE), `the page must be the product notice, not ${define}`);
+  assert.match(nsiSource(INSTALLER_NSI), /MUI_PAGE_LICENSE "\$\{EAC_LICENSE_FILE\}"/);
+});
+
+test('build.mjs refuses a payload whose licences lack the product install notice', () => {
+  const dir = copyPayload('no-product-licence');
+  const manifest = manifestOf(dir);
+  const staged = manifest.fixedInputs.filter((entry) => entry.role === 'license');
+  assert.ok(staged.length > 1, 'the fixture must stage several licence files to prove the pick');
+  manifest.fixedInputs = manifest.fixedInputs.filter((entry) => !entry.dest.endsWith(PRODUCT_LICENSE));
+  fs.rmSync(path.join(dir, 'licenses', PRODUCT_LICENSE));
+  writeManifest(dir, manifest);
+  const { script, called } = markerMakensis('no-product-licence-makensis');
+  const out = path.join(scratch('no-product-licence-out'), `${STUB.replace(/\.exe$/, '')}-Setup.exe`);
+  const result = buildRun([
+    '--payload',
+    dir,
+    '--out',
+    out,
+    '--work',
+    scratch('no-product-licence-work'),
+    '--makensis',
+    script,
+  ]);
+  assert.equal(result.status, 1, 'a payload without the product notice must not compile');
+  assert.ok(result.stderr.includes(PRODUCT_LICENSE), `the refusal must name the notice: ${result.stderr}`);
+  assert.match(result.stderr, /fixed input/i);
+  assert.equal(called(), false, 'the builder must refuse before it calls makensis');
+  assert.equal(fs.existsSync(out), false);
+});
+
+test('build.mjs lets --license point the page at another staged file', () => {
+  const { dest } = stagedPayload();
+  const other = path.join(dest, 'licenses', 'Node-LICENSE.txt');
+  const { plan } = dryRun(dest, ['--license', other]);
+  assert.equal(plan.license, other);
+});
+
+test('the third-party licences still ship with the installer', { skip: NEEDS_TOOLS }, () => {
+  const { dest } = stagedPayload();
+  const out = path.join(scratch('licence-out'), `${STUB.replace(/\.exe$/, '')}-Setup.exe`);
+  const result = buildRun(['--payload', dest, '--out', out, '--work', scratch('licence-work')]);
+  assert.equal(result.status, 0, result.stderr);
+  const members = listArchive(out);
+  for (const name of [
+    'licenses/安装许可说明.txt',
+    'licenses/Node-LICENSE.txt',
+    'licenses/Qt-LGPL-3.0-only.txt',
+  ]) {
+    assert.ok(members.has(name), `the payload should still ship ${name}`);
+  }
 });
 
 test('build.mjs refuses the string-shaped qt.app that the old recipe expected', () => {

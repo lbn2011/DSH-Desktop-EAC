@@ -93,3 +93,52 @@ git diff --check   # → exit 0，无输出
 - `installer.nsi` 的截断文案 `StrCpy $R3 "记录没有 "# end" 结束标记（文件被截断）"` 在 NSIS 里被行内 `#` 当成注释截断，实际只显示「记录没有 」。本轮解释器忠实复现了这一点（同一语句同一结果），故不影响判定；但文案本身应改为 `$\"# end$\"` 形态。未在本轮改动，因为既有静态断言 `assert.match(section, /没有 "# end" 结束标记/)` 依赖当前写法，改动需要同步调整该断言，属独立小改动。
 - t167 的低优先观察仍在：仅含 `# end` 的记录会被当作非空且完整（本轮新增的「条目数非零」检查已经覆盖 `$R9 == 0` 的情形，但没有独立的固定头/条目计数校验）。
 - 记录文件的完整性仍依赖安装目录的 ACL；拥有 `$INSTDIR` 写权限的用户可以在卸载前替换记录，本轮与上一轮的防护是「同一句柄 + 逐行重校验 + 路径约束 + 父链守卫」，而不是密码学签名。
+
+## 10. 第五轮（t184）：许可页选中产品安装说明
+
+**问题（t183 实测 medium）**：`build.mjs` 的 `deriveLicense()` 在 `fixedInputs[role=license]` 多于一条时，回落到 `licenses/` 目录里排序取第一个 `.txt`。真实候选有 11 条许可，排序首位是 `Node-LICENSE.txt`（145 965 B），于是安装向导第一屏展示的是 Node.js 许可证，而不是产品安装说明。
+
+**修法（`dsh-desktop/installer/windows/build.mjs`）**
+
+1. 新增常量 `PRODUCT_LICENSE = '安装许可说明.txt'`，把"许可页该显示哪份文件"从"排序偶然"变成声明。
+2. `deriveLicense()` 改为按 **basename 精确匹配** 暂存许可：`fixedInputs[role=license]` 逐条解析后取文件名等于 `PRODUCT_LICENSE` 的那一条；命中唯一一条即用它；命中多条则拒绝（不猜）。
+3. 缺失时**明确失败**，文案点名期望文件并列出实际暂存了哪些：`the installer page needs the product install notice 安装许可说明.txt, but the payload stages none: licenses/Node-LICENSE.txt, …; add it as a fixed input or pass --license`。
+4. 新增 `--license <file>` 显式覆盖（必须在载荷内、必须是常规文件），给"许可页要指向别处"留出受控出口。
+5. 删除"排序取第一个 `.txt`"的回落路径——它是本轮的病因；仅保留"载荷 `licenses/` 目录里恰有该文件名"的兜底（装配器也可能只落目录、不写 fixed input）。
+
+`installer.nsi` 未改动：许可页一直是 `MUI_PAGE_LICENSE "${EAC_LICENSE_FILE}"`，本轮只修了注入的那条路径。
+
+**小夹具（生产清单格式、多份许可）**
+
+夹具走真实装配脚本：`fullCase('installer')` 的 `fixed-inputs.json` 里 `role/source/dest/size/sha256` 四条齐全，许可共 3 份——`licenses/Node-LICENSE.txt`（ASCII 排序在首位，正是旧代码会选中的那份）、`licenses/Qt-LGPL-3.0-only.txt`、`licenses/安装许可说明.txt`。断言：
+
+- `plan.license` 的文件名等于 `安装许可说明.txt`，且注入的 `-DEAC_LICENSE_FILE=` 以它结尾；
+- `installer.nsi` 的许可页仍绑定 `${EAC_LICENSE_FILE}`（防止"改了注入却没接线"）；
+- 把该条目从 `fixedInputs` 删掉并删除文件后，`build.mjs` **exit 1**、文案点名 `安装许可说明.txt`、`--makensis` 未被调用、无输出文件；
+- `--license` 指向 `Node-LICENSE.txt` 时计划随之改变（显式覆盖生效）；
+- 真实 makensis 构建后，归档里三份许可**都还在**（第三方声明不因换页而丢失）。
+
+**红绿**
+
+| 代码 | 结果 |
+| --- | --- |
+| 修前（`git archive 2f2b9b3`，配本轮测试） | tests 49 / pass 46 / **fail 3**：`the licence page shows the product install notice…`、`build.mjs refuses a payload whose licences lack…`、`build.mjs lets --license point…` |
+| 修后（本轮） | tests 49 / **pass 49** / fail 0 / skipped 0，exit 0 |
+
+**命令与资源**
+
+```
+flock -w 900 /data/qt-phase3/logs/verify.lock \
+  systemd-run --scope -q -p CPUQuota=200% -p MemoryMax=4G \
+  setpriv --reuid=65534 --regid=65534 --clear-groups \
+  env HOME=/dev/shm/t184-tmp TMPDIR=/dev/shm/t184-tmp \
+  node --test dsh-desktop/tests/windows-native-installer.test.mjs
+```
+
+日志：`/dev/shm/t184-tmp/run1.log`（绿，49/49）、`/dev/shm/t184-tmp/red.log`（红，46/49）。夹具为 KB 级 tmpfs；`7z`/`makensis` 真跑（NSIS 3.11-1、7z 25.01、Node v26.13.1）。
+
+**边界**
+
+- 本机无 Windows、无 wine：**许可页实际显示效果未在安装向导里看过**，只有"注入路径正确 + 归档里有该文件 + 脚本绑定该 define"三层证据。
+- 未用生产 11 条许可重跑完整候选（磁盘只剩约 1.8 GiB，完整载荷 1.3 GiB）；生产侧的许可清单来自 t183 记录，本轮只在小夹具上按同样格式复现。
+- `--license` 只做"在载荷内 + 常规文件"校验，不校验内容或语言。
