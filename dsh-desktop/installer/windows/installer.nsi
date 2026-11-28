@@ -26,6 +26,8 @@ Unicode true
 ; copy ("Un" variant) because uninstall code runs in a separate process from the installer.
 ${Using:StrFunc} StrTrimNewLines
 ${Using:StrFunc} UnStrTrimNewLines
+${Using:StrFunc} StrLoc
+${Using:StrFunc} UnStrLoc
 
 ; ---------------------------------------------------------------------------
 ; Injected by build.mjs. None of these may be defaulted here: a default would be a path
@@ -194,35 +196,229 @@ Section "Install"
   CreateShortCut "$SMPROGRAMS\${EAC_APP_NAME}\卸载 ${EAC_APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
 SectionEnd
 
+; ---------------------------------------------------------------------------
+; Uninstaller: the record is data, so it is validated before anything is deleted.
+; ---------------------------------------------------------------------------
+
+; One record line's path is untrusted input: the record is a plain file inside $INSTDIR, so
+; the user (or anything else) can edit it. This refuses anything that is not a plain relative
+; path staying inside $INSTDIR: absolute paths, `..`, wildcards, drive/stream colons, POSIX
+; separators (the record only ever uses backslashes), characters Windows forbids, over-long
+; paths, and names Windows would silently strip a trailing dot or space from.
+; $R4 = "" when the path is acceptable, otherwise the reason.
+Function un.eac_check_path
+  StrCpy $R4 ""
+  StrCmp $3 "" 0 eac_check_len
+    StrCpy $R4 "路径为空"
+    Return
+  eac_check_len:
+  StrLen $4 $3
+  ${If} $4 > 240
+    StrCpy $R4 "路径超过 240 个字符"
+    Return
+  ${EndIf}
+  StrCpy $5 $3 1
+  ${If} $5 == "\"
+    StrCpy $R4 "路径是绝对路径"
+    Return
+  ${EndIf}
+  ${If} $5 == "/"
+    StrCpy $R4 "路径是绝对路径"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" ".." ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含 .. 父目录引用"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" "*" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含通配符 *"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" "?" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含通配符 ?"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" ":" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含盘符或数据流冒号"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" "/" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含 POSIX 分隔符 /"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" "|" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含非法字符 |"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" "<" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含非法字符 <"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" ">" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含非法字符 >"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" "$\"" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径含非法字符 $\""
+    Return
+  ${EndIf}
+  StrCpy $5 $3 1 -1
+  ${If} $5 == " "
+  ${OrIf} $5 == "."
+    StrCpy $R4 "路径以空格或点结尾（Windows 会静默去掉，指向别的文件）"
+    Return
+  ${EndIf}
+  ${UnStrLoc} $6 "$3" " \" ">"
+  ${If} $6 != ""
+    StrCpy $R4 "路径中有以空格结尾的目录名"
+    Return
+  ${EndIf}
+  Return
+FunctionEnd
+
 Section "Uninstall"
   SetShellVarContext all
 
   ; Delete only what this installer wrote, from the record it wrote. Everything else in
-  ; $INSTDIR belongs to the user: the DSH home (%USERPROFILE%\.dsh), profiles, plugins and
-  ; any file the user put there are never touched, and $INSTDIR is removed only if empty.
+  ; $INSTDIR belongs to the user: the DSH home (%USERPROFILE%\.dsh), a custom DSH_HOME,
+  ; %APPDATA%\Deepseek Harness EAC, profiles, plugins and any file the user put there are
+  ; never touched, and $INSTDIR is removed only when the record says it is empty.
   IfFileExists "$INSTDIR\${EAC_OWNED}" eac_owned_record eac_no_record
   eac_owned_record:
     ReadRegStr $0 HKLM "Software\${EAC_APP_ID}" "InstallDir"
     StrCmp $0 "$INSTDIR" 0 eac_foreign_dir
+
+    ; ---- pass 1: validate the whole record. Nothing is deleted here, so a record that is
+    ; malformed, truncated or hand-edited leaves the install exactly as it was.
+    StrCpy $R1 0        ; lines read
+    StrCpy $R2 0        ; "# end" trailer seen
+    StrCpy $R3 ""       ; first problem
     FileOpen $9 "$INSTDIR\${EAC_OWNED}" r
     IfErrors eac_no_record
-    eac_uninstall_loop:
+    FileSeek $9 2 SET   ; skip the UTF-16LE BOM the record is written with
+    eac_validate_loop:
       ClearErrors
-      FileRead $9 $1
-      IfErrors eac_uninstall_done
+      FileReadUTF16LE $9 $1
+      IfErrors eac_validate_done
       ${UnStrTrimNewLines} $1 $1
-      StrCmp $1 "" eac_uninstall_loop
+      IntOp $R1 $R1 + 1
+      ${If} $1 == ""
+        Goto eac_validate_loop
+      ${EndIf}
+      StrCpy $2 $1 1
+      ${If} $2 == "#"
+        ${If} $1 == "# end"
+          StrCpy $R2 1
+        ${EndIf}
+        Goto eac_validate_loop
+      ${EndIf}
+      ${If} $R2 == 1
+        ${If} $R3 == ""
+          StrCpy $R3 "第 $R1 行：记录在结束标记之后还有内容"
+        ${EndIf}
+        Goto eac_validate_loop
+      ${EndIf}
       StrCpy $2 $1 2
-      StrCpy $3 $1 -1 2
-      StrCmp $2 "F " 0 eac_uninstall_dir
-        Delete "$INSTDIR\$3"
-        Goto eac_uninstall_loop
-      eac_uninstall_dir:
-      StrCmp $2 "D " 0 eac_uninstall_loop
-        RMDir "$INSTDIR\$3"
-        Goto eac_uninstall_loop
-    eac_uninstall_done:
+      ${If} $2 != "F "
+      ${AndIf} $2 != "D "
+        ${If} $R3 == ""
+          StrCpy $R3 "第 $R1 行：既不是 F 也不是 D 开头"
+        ${EndIf}
+        Goto eac_validate_loop
+      ${EndIf}
+      ; The path, with its last character intact: an explicit length, never a negative one
+      ; (a negative maxlen counts back from the end and silently eats the extension).
+      StrLen $4 $1
+      IntOp $4 $4 - 2
+      StrCpy $3 $1 $4 2
+      Call un.eac_check_path
+      ${If} $R4 != ""
+        ${If} $R3 == ""
+          StrCpy $R3 "第 $R1 行：$R4"
+        ${EndIf}
+      ${EndIf}
+      Goto eac_validate_loop
+    eac_validate_done:
     FileClose $9
+    ${If} $R2 != 1
+      ${If} $R3 == ""
+        StrCpy $R3 "记录没有 "# end" 结束标记（文件被截断）"
+      ${EndIf}
+    ${EndIf}
+    ${If} $R1 == 0
+      ${If} $R3 == ""
+        StrCpy $R3 "记录为空"
+      ${EndIf}
+    ${EndIf}
+    ${If} $R3 != ""
+      MessageBox MB_ICONSTOP|MB_OK "安装记录 $INSTDIR\${EAC_OWNED} 校验失败：$R3。$\r$\n$\r$\n为保护用户数据，未删除任何文件。安装记录与注册表项均已保留，修正或恢复记录后可重新运行卸载程序。"
+      Goto eac_uninstall_end
+    ${EndIf}
+
+    ; ---- pass 2: delete, from the validated record only.
+    StrCpy $R5 0        ; entries skipped because they are reparse points
+    StrCpy $R6 0        ; entries that could not be deleted
+    FileOpen $9 "$INSTDIR\${EAC_OWNED}" r
+    IfErrors eac_no_record
+    FileSeek $9 2 SET
+    eac_delete_loop:
+      ClearErrors
+      FileReadUTF16LE $9 $1
+      IfErrors eac_delete_done
+      ${UnStrTrimNewLines} $1 $1
+      ${If} $1 == ""
+        Goto eac_delete_loop
+      ${EndIf}
+      StrCpy $2 $1 1
+      ${If} $2 == "#"
+        Goto eac_delete_loop
+      ${EndIf}
+      StrCpy $2 $1 2
+      StrLen $4 $1
+      IntOp $4 $4 - 2
+      StrCpy $3 $1 $4 2
+      ${If} $2 == "D "
+        ; A junction or symlink inside the install directory can point at a user location.
+        ; Never follow one: skip it and report it instead of removing it.
+        System::Call 'kernel32::GetFileAttributes(t "$INSTDIR\$3") i .r7'
+        ${If} $7 != -1
+          IntOp $7 $7 & 0x400
+          ${If} $7 != 0
+            IntOp $R5 $R5 + 1
+            Goto eac_delete_loop
+          ${EndIf}
+        ${EndIf}
+        ClearErrors
+        RMDir "$INSTDIR\$3"
+        IfErrors 0 eac_delete_loop
+          IntOp $R6 $R6 + 1
+          Goto eac_delete_loop
+      ${EndIf}
+      ClearErrors
+      Delete "$INSTDIR\$3"
+      IfErrors 0 eac_delete_loop
+        IntOp $R6 $R6 + 1
+        Goto eac_delete_loop
+    eac_delete_done:
+    FileClose $9
+
+    ${If} $R5 != 0
+      DetailPrint "跳过 $R5 个重解析点（junction/symlink），未跟随删除。"
+    ${EndIf}
+    ${If} $R6 != 0
+      MessageBox MB_ICONSTOP|MB_OK "有 $R6 项未能删除（可能正在被占用）。$\r$\n$\r$\n安装记录 $INSTDIR\${EAC_OWNED} 与注册表项已保留：关闭 ${EAC_APP_NAME} 后重新运行卸载程序即可继续，也可按记录手工清理。"
+      Goto eac_uninstall_end
+    ${EndIf}
+
     Delete "$INSTDIR\${EAC_OWNED}"
     Delete "$INSTDIR\Uninstall.exe"
     Delete "$DESKTOP\${EAC_APP_NAME}.lnk"
@@ -233,11 +429,11 @@ Section "Uninstall"
     DeleteRegKey HKLM "Software\${EAC_APP_ID}"
     ; Non-recursive on purpose: if anything of the user's is still in there, it stays.
     RMDir "$INSTDIR"
-    MessageBox MB_ICONINFORMATION|MB_OK "${EAC_APP_NAME} 已卸载。$\r$\n$\r$\n用户配置与数据保留在 %USERPROFILE%\.dsh，如需彻底清理请手动删除。"
+    MessageBox MB_ICONINFORMATION|MB_OK "${EAC_APP_NAME} 已卸载。$\r$\n$\r$\n用户配置与数据保留在 %USERPROFILE%\.dsh（或自定义的 DSH_HOME）与 %APPDATA%\Deepseek Harness EAC，如需彻底清理请手动删除。"
     Goto eac_uninstall_end
 
   eac_foreign_dir:
-    MessageBox MB_ICONSTOP|MB_OK "安装记录指向 $0，与当前目录 $INSTDIR 不一致。$\r$\n$\r$\n为保护用户数据，未删除任何文件。"
+    MessageBox MB_ICONSTOP|MB_OK "安装记录指向 $0，与当前目录 $INSTDIR 不一致。$\r$\n$\r$\n为保护用户数据，未删除任何文件；安装记录与注册表项均已保留。"
     Goto eac_uninstall_end
 
   eac_no_record:

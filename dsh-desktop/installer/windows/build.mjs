@@ -147,6 +147,75 @@ function requirePayloadPath(payload, field, value) {
   return normalized;
 }
 
+// A file the manifest promises, resolved under `root`. `lstat` on purpose: a staged tree is
+// link-free (stage-native-common.mjs validates that), so a link here means the manifest and
+// the tree disagree and the installer would ship something it cannot vouch for.
+function requirePayloadFile(root, field, value) {
+  if (typeof value !== 'string' || value === '') refuse(`${MANIFEST_NAME}.${field} is missing`);
+  if (path.isAbsolute(value) || /^[A-Za-z]:/.test(value) || value.startsWith('/') || value.startsWith('\\')) {
+    refuse(`${MANIFEST_NAME}.${field} must be relative: ${value}`);
+  }
+  const normalized = value.split('\\').join('/');
+  if (normalized.split('/').includes('..')) refuse(`${MANIFEST_NAME}.${field} escapes its directory: ${value}`);
+  const absolute = path.join(root, ...normalized.split('/'));
+  let stats;
+  try {
+    stats = fs.lstatSync(absolute);
+  } catch {
+    refuse(`${MANIFEST_NAME}.${field} is not in the payload: expected a regular file at ${absolute}`);
+  }
+  if (!stats.isFile()) refuse(`${MANIFEST_NAME}.${field} is not a regular file: ${absolute}`);
+  return normalized;
+}
+
+// The assembler (scripts/stage-windows-native.mjs, checkQtTree) records the Qt runtime as
+// three different shapes, and the recipe has to read them as they are rather than reshape
+// them: `app` is the list of deployed files, `addon` is the one .node prebuild, `plugin` is
+// the one npm tarball. A string-typed `app` — which an earlier revision of this recipe
+// accepted — never comes out of the real assembler, so accepting it hid a real mismatch.
+function deriveQt(payload, manifest) {
+  const qt = manifest.qt;
+  if (qt === null || typeof qt !== 'object' || Array.isArray(qt)) {
+    refuse(`${MANIFEST_NAME}.qt is null: a Qt-native installer needs the Qt runtime in the payload`);
+  }
+  const cache = requirePayloadPath(payload, 'qt.cache', qt.cache);
+  const cacheDir = path.join(payload, ...cache.split('/'));
+
+  if (!Array.isArray(qt.app) || qt.app.length === 0) {
+    refuse(
+      `${MANIFEST_NAME}.qt.app must be the assembler's non-empty array of deployed files ` +
+        `(each one relative to ${cache}/app), not ${JSON.stringify(qt.app)}`,
+    );
+  }
+  const appRoot = path.join(cacheDir, 'app');
+  const app = qt.app.map((entry, index) => requirePayloadFile(appRoot, `qt.app[${index}]`, entry));
+  if (!app.some((file) => /\.exe$/i.test(file))) {
+    refuse(`${MANIFEST_NAME}.qt.app lists no executable (.exe): the Qt application binary is missing from ${appRoot}`);
+  }
+  if (!app.some((file) => /\.dll$/i.test(file))) {
+    refuse(`${MANIFEST_NAME}.qt.app lists no .dll: the deployed Qt libraries are missing from ${appRoot}`);
+  }
+  if (!app.some((file) => /(^|\/)qt\.conf$/i.test(file))) {
+    refuse(`${MANIFEST_NAME}.qt.app lists no qt.conf: the deployed Qt runtime is not usable`);
+  }
+
+  // The package kind is checked before the file is resolved: a manifest that names the wrong
+  // kind of file is a different mistake from one whose file is absent, and the message has to
+  // say which one happened.
+  const addonRoot = path.join(cacheDir, 'addon');
+  if (typeof qt.addon !== 'string' || !/\.node$/i.test(qt.addon)) {
+    refuse(`${MANIFEST_NAME}.qt.addon must be the .node prebuild, not ${JSON.stringify(qt.addon)}`);
+  }
+  const addon = requirePayloadFile(addonRoot, 'qt.addon', qt.addon);
+  const pluginRoot = path.join(cacheDir, 'plugin');
+  if (typeof qt.plugin !== 'string' || !/\.tgz$/i.test(qt.plugin)) {
+    refuse(`${MANIFEST_NAME}.qt.plugin must be the .tgz npm tarball, not ${JSON.stringify(qt.plugin)}`);
+  }
+  const plugin = requirePayloadFile(pluginRoot, 'qt.plugin', qt.plugin);
+
+  return { cache, app, addon, plugin };
+}
+
 function derivePlan(payload, opts) {
   const manifest = readManifest(payload);
 
@@ -166,17 +235,7 @@ function derivePlan(payload, opts) {
   const entry = requirePayloadPath(payload, 'launcher', manifest.launcher);
   const vcRedist = requirePayloadPath(payload, 'vcRedist', manifest.vcRedist);
 
-  if (manifest.qt === null || manifest.qt === undefined) {
-    refuse(`${MANIFEST_NAME}.qt is null: a Qt-native installer needs the Qt runtime in the payload`);
-  }
-  const qtCache = requirePayloadPath(payload, 'qt.cache', manifest.qt.cache);
-  for (const [field, value] of [['qt.app', manifest.qt.app], ['qt.addon', manifest.qt.addon], ['qt.plugin', manifest.qt.plugin]]) {
-    if (typeof value !== 'string' || value === '') refuse(`${MANIFEST_NAME}.${field} is missing`);
-  }
-  const qtDir = path.join(payload, ...qtCache.split('/'));
-  for (const needed of [path.join(qtDir, 'app'), path.join(qtDir, 'plugin')]) {
-    if (!fs.existsSync(needed)) refuse(`${MANIFEST_NAME}.qt promises ${qtCache} but ${needed} is missing`);
-  }
+  const qt = deriveQt(payload, manifest);
 
   // The licence page is compiled into the installer, so its file has to be named now.
   const license = deriveLicense(payload, manifest);
@@ -193,7 +252,10 @@ function derivePlan(payload, opts) {
     stubNode,
     bundledNode,
     entry,
-    qtCache,
+    qtCache: qt.cache,
+    qtApp: qt.app,
+    qtAddon: qt.addon,
+    qtPlugin: qt.plugin,
     license,
     vcRedist,
     appId: APP_ID,
@@ -312,18 +374,28 @@ function auditOwnedName(relative) {
   if (relative.startsWith('-')) refuse(`payload name starts with a dash: ${relative}`);
 }
 
+// The list the uninstaller may delete from. Windows-relative paths with backslashes, files
+// sorted, directories deepest first so a directory is empty by the time it is removed.
+//
+// Encoding is not a detail: NSIS `FileRead` reads the system ANSI code page, which cannot
+// represent a Chinese licence name (the payload really ships one), so the record is written
+// as UTF-16LE with a BOM and read back with `FileReadUTF16LE` after seeking past the BOM.
+// The `# end` trailer is what lets the uninstaller tell a complete record from a truncated
+// one before it deletes anything.
 function writeOwnedRecord(file, owned) {
+  const windowsPath = (relative) => relative.split('/').join('\\');
   const lines = [
-    '# EAC Qt installer ownership record.',
+    '# EAC Qt installer ownership record (UTF-16LE with BOM, CRLF, backslash separators).',
     '# Written by installer/windows/build.mjs from the payload it packaged.',
     '# The uninstaller deletes from this list and nothing else:',
     '#   F <relative path>  a file this installer wrote',
     '#   D <relative path>  a directory this installer created (deepest first)',
-    ...owned.files.map((relative) => `F ${relative}`),
-    ...owned.dirs.map((relative) => `D ${relative}`),
-    '',
+    ...owned.files.map((relative) => `F ${windowsPath(relative)}`),
+    ...owned.dirs.map((relative) => `D ${windowsPath(relative)}`),
+    '# end',
   ];
-  fs.writeFileSync(file, lines.join('\n'));
+  const text = `\ufeff${lines.join('\r\n')}\r\n`;
+  fs.writeFileSync(file, Buffer.from(text, 'utf16le'));
   return lines.length;
 }
 
@@ -419,6 +491,9 @@ function main(argv) {
           bundledNode: plan.bundledNode,
           entry: plan.entry,
           qtCache: plan.qtCache,
+          qtAppFiles: plan.qtApp.length,
+          qtAddon: plan.qtAddon,
+          qtPlugin: plan.qtPlugin,
           license: plan.license,
           vcRedist: plan.vcRedist,
           appId: plan.appId,
