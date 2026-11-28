@@ -1,12 +1,18 @@
-# Windows 原生候选构建入口（t174）
+# Windows 原生候选构建入口（t174 建立 / t176 修正源码提交核实）
 
-结论先行：新增的 `dsh-desktop/scripts/build-windows-candidate.mjs` 让已审查的 Windows 安装配方
+结论先行：`dsh-desktop/scripts/build-windows-candidate.mjs` 让已审查的 Windows 安装配方
 （`installer/windows/`）能从**声明并可校验**的生产输入生成独立候选：一份 JSON 计划声明源码提交、
 运行时树、固定输入锁、Qt 工件源与 windeployqt 目录；入口逐项校验锁定的字节，装配载荷、调用
 makensis、算出 Setup 哈希，并把「计划 → 锁 → Qt 工件 → 固定输入 → Qt 运行库 → 载荷树 → Setup」
 整条链条写进一份记录，`--check` 可随时复核。它不发布、不写仓库内、不覆盖既有安装包、不跨仓复制源码。
 
-本机（Linux）能证明：校验链、拒绝矩阵、真实 makensis 交叉编译、记录与哈希复核。
+t176 修的是这条链上唯一没有闭环的一环（t175 C1）：计划里的 `source.commit` 过去只校验「40 位十六
+进制」格式，从不与任何检出对照，因此用 `ffff…` 冒充提交也能构建出安装包并原样写进记录。现在计划可以
+声明 `source.root`（源码检出的绝对路径），入口用 `git -C <root> rev-parse` 核实该检出确实在那个提交
+上；不符即在写出安装包之前拒绝。没有 git 元数据的离线输入照旧可用，但记录与用法都明确写成「声明值」，
+不再与已核实的值混为一谈。
+
+本机（Linux）能证明：校验链、拒绝矩阵、真实 makensis 交叉编译、记录与哈希复核、源码检出与计划的一致性判定。
 本机**不能**证明：Windows 上的 `makensis.exe`、安装、快捷方式、首窗、卸载 —— 本机既无 Windows 也无 wine。
 
 ## 1. 基线与环境
@@ -14,21 +20,20 @@ makensis、算出 Setup 哈希，并把「计划 → 锁 → Qt 工件 → 固�
 | 项 | 值 |
 | --- | --- |
 | 工作树 | `/data/qt-phase3/eac/wt/t141-lock`（分支 `phase3/t141-lock`） |
-| 基线提交 | `de8ed9b`（父 `5bf46b6`） |
+| 固定起点 | `a3da66f5b90ad5f820e7c09a97ec410b202fa252`（t174，父 `de8ed9b`） |
 | Node | v26.13.1 |
 | makensis | `/usr/bin/makensis`（`v3.11-1`，Linux 交叉编译） |
 | 7z | 25.01（归档成员核对） |
+| git | 2.x（`git -C <root> rev-parse`，只读） |
 | 运行身份 | uid 65534（`setpriv --reuid=65534 --regid=65534 --clear-groups`） |
 | 共享锁 | `flock -w 900 /data/qt-phase3/logs/verify.lock` |
-| 资源上限 | `systemd-run --scope -p CPUQuota=200% -p MemoryMax=4G`；实测 `cpu.max = 200000 100000`、`memory.max = 4294967296`（cgroup `/system.slice/run-p360500-i360800.scope`） |
+| 资源上限 | `systemd-run --scope -p CPUQuota=200% -p MemoryMax=4G`；实测 `cpu.max = 200000 100000`、`memory.max = 4294967296` |
 | 磁盘 | `/data` 可用 1.2G、`/dev/shm` 可用 1.6G（夹具均为 KB 级，未展开任何大包） |
 
 ## 2. 交付物与用法
 
-新增两个文件，无产品代码改动、无 CI 改动：
-
 - `dsh-desktop/scripts/build-windows-candidate.mjs` —— 候选构建入口（Node，纯标准库）。
-- `dsh-desktop/tests/windows-native-candidate.test.mjs` —— 28 个用例（含真实 makensis 端到端）。
+- `dsh-desktop/tests/windows-native-candidate.test.mjs` —— 34 个用例（28 个 t174 用例 + 6 个源码提交核实用例）。
 
 ```
 node dsh-desktop/scripts/build-windows-candidate.mjs --plan plan.json [--makensis PATH] [--dry-run]
@@ -36,112 +41,152 @@ node dsh-desktop/scripts/build-windows-candidate.mjs --check <out>/<file>.candid
 ```
 
 计划（`kind: "windows-native-candidate-plan"`，`platform: "windows-x64"`）字段：
-`schemaVersion`、`kind`、`platform`、`source{commit,repository?}`、`runtimeRoot`（已装配的运行时树，
-绝对路径）、`fixedInputs`（固定输入锁 JSON）、`qtSources[]`（Qt 工件源目录，按
-`<artifactName>/<stagedPath>` 布局）、`qtRuntime`（windeployqt 部署目录）、`qtLock`（可选，默认取
-`runtimeRoot/dsh-desktop/scripts/qt-artifacts.lock.json`）、`version`（可选，默认取载荷
-`dsh-desktop/package.json`）、`outDir`、`outFile`（必须 `EAC-Qt-Windows-x64-Setup.exe` 这类 `.exe`）、
-`work`（暂存目录，可选）。
+`schemaVersion`、`kind`、`platform`、`source{commit, root?, repository?}`、`runtimeRoot`、`fixedInputs`、
+`inputsRoot`、`qtSources[]`、`qtRuntime`、`qtLock`、`version`、`outDir`、`outFile`、`work`、`makensis`、
+`expect{setupSha256,setupSize}`。所有路径必须是绝对路径且不含 `..`。
 
-记录（`<outDir>/<outFile 去扩展名>.candidate.json`）含：`plan{file,path,sha256}`、`lock{file,path,sha256,
-provenance}`、`fixedInputs[]`、`qtArtifacts[]`、`qtArtifactsAbsent[]`、`stagedTree{root,files,bytes,digest,
-excluded}`、`stageManifest{file,sha256,generatedAt}`、`setup{file,path,size,sha256}`、`tools{node,platform,
-makensis,makensisVersion}`、`steps[]`（12 步：`plan`、`publish-guard`、`lock`、`qt-artifacts`、
-`fixed-inputs`、`qt-runtime`、`makensis`、`stage`、`staged-tree`、`stage-manifest`、`installer`、
-`setup-hash`）。
+### 2.1 `source` 的语义（t176）
 
-## 3. 验收一：按现有工作流校验锁定输入与最终哈希，缺件明确失败
+| 计划写法 | 入口行为 | 记录里的 `source` |
+| --- | --- | --- |
+| `{commit}` 只有提交 | 无法核实，照常构建 | `provenance: "declared"`、`checkout: null`、`note` 说明「计划未声明检出，提交未核实」 |
+| `{commit, root}` 且检出 HEAD == commit | 通过 | `provenance: "checkout"`、`checkout{root,head,toplevel}`、`note` 明写「这只把记录绑定到输入所在的树，不是编译产物来源的证明」 |
+| `{commit, root}` 且检出 HEAD != commit | **拒绝**（预检与完整构建都在写出安装包之前，exit 1） | 不产生记录 |
+| `{commit, root}` 且 `root` 无 git 元数据 | 照常构建 | `provenance: "declared"`，`note` 说明「该目录没有 git 元数据」 |
+| `{commit, root}` 且 `root` 被外层仓库包住 | 照常构建，**不使用外层仓库的 HEAD** | `provenance: "declared"`，`note` 点名「最近的仓库是 X，但不是声明的检出，未使用其 HEAD」 |
+| `{commit, root}` 但 git 无法读取该检出 | 照常构建 | `provenance: "declared"`，`note` 说明「git 无法检视该目录（原因）」——与「没有 git 元数据」区分开 |
 
-- **锁定输入**：锁文件本身按 sha256 记录；`provenance` 必填 `appCommit`/`addonCommit`/`pluginAppCommit`；
-  `platforms["windows-x64"].status` 必须是 `verified`（`unavailable` 直接拒，文案带上锁里给出的原因）；
-  每个 Qt 工件按 `<artifactName>/<stagedPath>` 在 `qtSources` 中定位，size 与 sha256 双重比对；固定输入锁
-  的每一条 `{role,source,dest,size,sha256}` 同样双重比对，`dest` 必须是相对载荷根的路径。
-- **最终哈希**：装配后的整棵载荷树按「排序相对路径 + 大小 + 文件 sha256」算 `stagedTree.digest`，Setup
-  再算一次 `setup.sha256`，两者与计划、锁的哈希一起写进记录。`--check` 重算并比对，输出
-  `{ok, record, setup, stagedTree, lock}`。
-- **缺件明确失败**：运行时树缺启动闭包模块 → `--runtime-root is missing required compiled modules: …`；
-  Qt 运行库目录缺或清单不符 → `qt runtime directory is missing …`；Qt 工件缺失/大小/哈希不符 → 点名工件 id
-  与期望值；固定输入被换 → `fixed input node has sha256 …`；makensis 缺失 → 明确文案。以上全部在调用
-  makensis **之前**失败，且不留输出文件。
-- **无发布、无跨仓复制**：`outDir`/`work` 落在仓库内即拒（`refusing to write the candidate inside the
-  repository`），Qt 源落在仓库内即拒（`refusing Qt sources inside the repository`），已存在的安装包拒绝覆盖
-  （`refusing to overwrite an existing installer`）；源码静态断言证明没有 `http`/`fetch(`/`shell: true`/
-  `execSync`/`cpSync|copyTree|git clone`/`flock|systemd-run`，所有子进程都用 `process.execPath` 或显式
-  makensis 路径（即：不联网、不复制另一个仓库、不自己加锁或改资源限制）。
+实现要点：
 
-载荷装配复用 `dsh-desktop/scripts/stage-windows-native.mjs`（原样调用，不改其 schema），安装器复用
-`installer/windows/{installer.nsi,launcher.nsi}` 与 `build.mjs`（原样调用）。
+- **只问声明的目录**：一律 `spawnSync('git', ['-c','safe.directory=*','-C', root, 'rev-parse', …])`，
+  源码里没有 `process.cwd()` / `process.chdir()`，也没有 `execSync`、`shell: true`、`git clone`。
+  测试对这条做了静态断言（`reads git only through the declared checkout, never the working directory`）。
+- **不认领外层仓库**：先取 `--show-toplevel`，只有它与 `source.root` 的真实路径相同才继续读 `HEAD`；
+  否则按「声明值」处理。这条同时挡住「从无关 Git 仓运行」与「快照放在某个仓库子目录里」两种误判。
+- **`safe.directory=*`** 只放宽这几个只读 `rev-parse` 的所有权检查。没有它时，构建机检视别人解包的检出会
+  得到 `fatal: detected dubious ownership`——这个失败绝不能当成「没有 git 元数据」（本轮实测踩到，
+  已用 `records a declared commit when git cannot inspect the declared checkout` 守住）。
+- **不越权表述**：`provenance: "checkout"` 的记录里 `note` 固定写明它只把记录绑定到输入所在的树，
+  不是「这些字节由该检出编译」的证明。
 
-## 4. 验收二：本地可执行验证、未运行的 Windows 步骤、复用现有完整载荷的可行性
+## 3. 验收一：先复现 C1，再让不符的检出在写安装包前被拒
 
-**本地实际执行（uid 65534 + 共享 flock + CPU200%/4G）**
+### 3.1 C1 复现（t174 的 `a3da66f`，未修版本）
 
-- 套件：`node --test dsh-desktop/tests/windows-native-candidate.test.mjs` → **tests 28 / pass 28 / fail 0 /
-  skipped 0，exit 0**（日志 `/dev/shm/t174-tmp/green2.log`）。
-- 端到端证据构建（KB 级夹具载荷，真实 makensis）：`Setup` **188 990 B**，`sha256
-  1fdfc9f5912536a0842d2cf29668a159451ae7dd2e43da8e84ac0b25d8a64e36`；`stagedTree` 97 个文件 / 40 129 B /
-  `sha256:7146ddd3fdbb8d8cea97f37909911c5c1168fe4167c9baea7ecc243d342a6f5a`（不含 `stage-manifest.json`，
-  该文件带 `generatedAt` 时间戳，单独以 `stageManifest.sha256` 记录）；记录 12 步全 `ok`（日志
-  `/dev/shm/t174-tmp/evi-build.log`）。
-- `--check`：未改动 → `ok: true`；追加一个字节 → exit 1，`setup sha256 f3bc8997… does not match the
-  recorded 1fdfc9f5…`；恢复后 → `ok: true`。
+用 t174 证据夹具的计划，把 `source.commit` 改成 `f`×40（不声明 `source.root`），非特权执行：
 
-**未运行的 Windows 步骤（本机无法执行）**
+```
+$ node dsh-desktop/scripts/build-windows-candidate.mjs --plan /dev/shm/t176-c1.json --dry-run
+EXIT=0
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
 
-1. Windows 上的 `makensis.exe`（本机是 Linux 版 makensis 交叉编译，产物未在 Windows 上安装过）。
-2. 安装流程：Program Files 写入、`vc_redist.x64.exe` 返回码分支、注册表项、开始菜单与桌面快捷方式。
-3. 首窗：双击 `EAC Qt.lnk` → `EAC-Qt.exe` → `node.exe` → `desktop-launch.js --node` 的实际可见窗口。
-4. 卸载：两遍式记录校验、junction 跳过、用户数据哨兵（`~/.dsh`、自定义 `DSH_HOME`、
-   `%APPDATA%\Deepseek Harness EAC`）前后比对。
+$ node dsh-desktop/scripts/build-windows-candidate.mjs --plan /dev/shm/t176-c1.json
+EXIT=0
+  "ok": true,
+    "sha256": "c914b6b89dd1c110228888f7efaf2ab23ac3570c239746a766837828fe1d9651"
+-rw-r--r-- 1 nobody nogroup 188992 …/out/EAC-Qt-Windows-x64-Setup.exe
+```
 
-**复用现有完整载荷的可行性：不可行（本机实测）**
+即：伪造的提交被原样接受，预检与完整构建都是 exit 0，并写出 188 992 B 的安装包与记录（日志
+`/dev/shm/t176-tmp/c1-repro.log`、`/dev/shm/t176-tmp/c1-repro-full.log`）。
 
-- 本机没有任何已装配的载荷目录：`find /data/qt-phase3/tmp -maxdepth 4 -name stage-manifest.json` → 0；
-  t139 期的载荷已不在，t140 只剩 `out/EAC-Qt-Windows-x64-test-1991826-Setup.exe`（旧安装包，合同禁止当
-  候选）。
-- 运行时树无法就地装配：`dsh-desktop/lib` 只有 51 个 `.ts`（仅 2 个 `.js`）、`dsh-desktop/scripts/
-  desktop-launch.js` 缺失、`dsh-desktop/vendor` 不存在、`dsh-desktop/node_modules` 缺失、
-  `command -v windeployqt` 无输出。
-- 唯一存在的 Qt 字节是 t66 期缓存 `/data/qt-phase3/tmp/t66/cache/windows-x64/{app,addon,plugin,archive}`，
-  本入口实测**拒收**它，两种情形都给了精确文案：
-  - 按缓存原样当 `qtSources`：`qt artifact windows-x64-app is missing: no Qt source holds
-    dsh-qt-app-Windows-X64/dsh-qt-app.exe`（缓存是 `fetch-qt` 的 `<kind>/<file>` 布局，不是工件的
-    `<artifactName>/<stagedPath>` 布局）。
-  - 把缓存重排成工件布局再试：`qt artifact windows-x64-app has size 363520, expected 418816
-    (/dev/shm/t174-real/qt-stage/dsh-qt-app-Windows-X64/dsh-qt-app.exe)` —— 该缓存是**另一批**字节，与当前
-    锁不同批，因此不可无校验复用。
-- 结论：要产出真实候选，需要 Windows 构建机（或等价环境）提供 `windeployqt`、真实 `node.exe`、
-  `vc_redist.x64.exe`、许可文件、以及编译后的 `dsh-desktop/lib` 与 `vendor/{npm,pnpm}`；这些缺件由入口
-  在装配前逐个点名。
+### 3.2 修后：不符即拒（预检 + 完整构建）
+
+计划 `{commit: "f"×40, root: "/data/qt-phase3/eac/wt/t141-lock"}`（该检出实际在 `a3da66f…`）：
+
+```
+$ … build-windows-candidate.mjs --plan /dev/shm/t176-c3/plan.json
+EXIT=1
+build-windows-candidate: the source checkout is at a3da66f5b90ad5f820e7c09a97ec410b202fa252,
+  but the plan pins ffffffffffffffffffffffffffffffffffffffff (/data/qt-phase3/eac/wt/t141-lock)
+
+$ … --plan /dev/shm/t176-c3/plan.json --dry-run
+EXIT=1   （同一句文案）
+$ ls /dev/shm/t176-c3/out | wc -l
+0        （无安装包、无记录、无 work 产物）
+```
+
+### 3.3 修后：相符时记录对应的检出，但不当作编译来源证明
+
+计划 `{commit: "a3da66f…", root: "/data/qt-phase3/eac/wt/t141-lock"}`：
+
+```
+EXIT=0   Setup 189 007 B  sha256 ddef51f4e540bdfa0597f9894044777b12a1cb298e9d73fe648d07db19dedd9f
+记录 source = {
+  "commit": "a3da66f5b90ad5f820e7c09a97ec410b202fa252",
+  "provenance": "checkout",
+  "checkout": { "root": "/data/qt-phase3/eac/wt/t141-lock",
+                "head": "a3da66f5b90ad5f820e7c09a97ec410b202fa252",
+                "toplevel": "/data/qt-phase3/eac/wt/t141-lock" },
+  "note": "the checkout named by the plan is at this commit; that ties the record to the tree the
+           inputs were taken from, it is not a proof that the compiled payload came from this checkout"
+}
+载荷树 digest 仍为 sha256:7146ddd3…342a6f5a（97 文件 / 40 129 B，与 t174 一致）
+$ … --check <record>   EXIT=0  ok:true, provenance=checkout, checkoutHead=a3da66f…
+```
+
+## 4. 验收二：三种路径都覆盖，含从无关 Git 仓运行
+
+新增 6 个用例（`windows-native-candidate.test.mjs` 尾部）：
+
+| 用例 | 覆盖 |
+| --- | --- |
+| `refuses a plan whose commit is not the one the source checkout is at` | 不符：预检 exit 1 + 完整构建 exit 1，文案点名「检出在 X、计划钉 Y」，makensis marker 未触发、无安装包、无记录 |
+| `records the checkout a matching commit came from, without claiming it built the payload` | 相符：`provenance=checkout`、`checkout.head/root` 正确，`note` 含「不是编译来源证明」 |
+| `records a declared commit when the input carries no git metadata` | 无元数据：`root` 指向无 `.git` 的快照 → `provenance=declared`、`checkout=null`；以及**完全不声明** `root` 的第二种写法 |
+| `does not adopt a repository that merely encloses the inputs` | 外层仓库：把快照放在一个真实 Git 仓的子目录里，并**从该仓库内运行**；必须 `provenance=declared`，且外层 HEAD 不得出现在输出里 |
+| `records a declared commit when git cannot inspect the declared checkout` | git 不可读（PATH 里放一个 `dubious ownership` 桩）：`declared` 且 `note` 说明原因，且**不得**说成「没有 git 元数据」 |
+| `reads git only through the declared checkout, never the working directory` | 静态：无 `process.cwd()`/`process.chdir()`/`execSync`/`shell:true`/`git clone`，git 只以 `-c safe.directory=* -C <root> rev-parse` 形式被调用 |
+
+离线输入仍然可用：`source` 只有 `commit` 的老计划（t174 的全部 28 个用例就是这么写的）照常构建，
+只是记录里现在写明 `provenance: "declared"`。
 
 ## 5. 红绿
 
-| 阶段 | 命令 | 结果 |
-| --- | --- | --- |
-| 红（入口尚不存在） | 同下（`--test` 套件） | tests 28 / pass 0 / fail 28，exit 1；全部 `Cannot find module …/build-windows-candidate.mjs`（`/dev/shm/t174-tmp/red.log`） |
-| 绿（uid 65534 + flock + CPU200%/4G） | `node --test dsh-desktop/tests/windows-native-candidate.test.mjs` | tests 28 / pass 28 / fail 0 / skipped 0，exit 0（`/dev/shm/t174-tmp/green2.log`） |
-| 工作树检查 | `git diff --check` | exit 0 |
+| 运行 | 结果 |
+| --- | --- |
+| 新测试文件跑修前入口（`git archive a3da66f dsh-desktop` 到 `/dev/shm/t176-old`，只换入本文件测试） | **tests 34 / pass 28 / fail 6**，失败集 = 上述 6 个新用例（日志 `/dev/shm/t176-tmp/red-final.log`） |
+| 同一文件跑本工作树 | **tests 34 / pass 34 / fail 0 / skipped 0，exit 0**（`/dev/shm/t176-tmp/green3.log`） |
 
-红相不是「测试崩了」：28 个用例里有 24 个在入口缺失时同样会以 `Cannot find module` 失败，而恢复入口后
-它们逐个转绿，说明用例确实在考入口行为。
+绿相期间只有一处测试侧修正：静态断言最初被自己写的注释 `process.cwd()` 命中 → 把注释改成自然语言
+（断言保持严格，没有放宽）。
 
-## 6. 资源与平台边界
+## 6. 命令与资源
 
-- 全部重型命令都在 `flock -w 900 /data/qt-phase3/logs/verify.lock` + `systemd-run --scope -p
-  CPUQuota=200% -p MemoryMax=4G` 下、以 uid 65534 运行；实测 `cpu.max = 200000 100000`、
-  `memory.max = 4294967296`。
-- 夹具为 KB 级 tmpfs 载荷（97 个文件 / 40 KB），未展开 t75/t140 的大包，未触碰旧输出目录。
-- 未推送、未签名、未写发布目录、未改 CI、未复制另一个仓库的源码、未使用真实用户配置。
-- 未证明：Windows 上的任何执行（见 §4）；Linux makensis 交叉编译产物在 Windows 上安装/首窗/卸载的
-  行为；真实大载荷（数百 MB）下的耗时与磁盘占用；macOS 平台（锁内 `macos-arm64` 仍为 `unavailable`）。
+全部命令都以 `flock -w 900 /data/qt-phase3/logs/verify.lock` +
+`systemd-run --scope -q -p CPUQuota=200% -p MemoryMax=4G` +
+`setpriv --reuid=65534 --regid=65534 --clear-groups` 包裹，`TMPDIR=/dev/shm/t176-tmp`：
 
-## 7. 已知取舍与遗留
+```
+node --test dsh-desktop/tests/windows-native-candidate.test.mjs
+node dsh-desktop/scripts/build-windows-candidate.mjs --plan <plan.json> [--dry-run]
+node dsh-desktop/scripts/build-windows-candidate.mjs --check <record>
+git diff --check
+```
 
-1. `stage-manifest.json` 带 `generatedAt`，故不纳入 `stagedTree.digest`，改为单独记录其 sha256 与时间戳。
-   两次运行同一输入时 `digest` 相同（有用例守住），但 `stageManifest.sha256` 会变 —— 这是装配器的既有
-   行为，本入口不改生产者。
-2. 锁里 windows-x64 还钉了 `archive` 工件（zip/exe 安装包），Windows 载荷并不消费它，故按「存在则校验、
-   缺失则记入 `qtArtifactsAbsent`」处理，避免为一个不随包的文件阻断构建；这一点在记录里显式可见，不做
-   静默假设。
-3. 入口只做构建与复核，不负责下载：Qt 工件与固定输入都必须先由既有流程（`fetch-qt.mjs`、CI 输入锁）
-   准备到本地，入口只按锁校验字节。
+实测 `cpu.max = 200000 100000`、`memory.max = 4294967296`。夹具全部是 `/dev/shm` 上的 KB 级树
+（本轮未生成任何「完整安装包」交付物：188 992 / 189 007 B 的 Setup 只是 KB 级夹具的交叉编译产物，
+留在 `/dev/shm`，不构成发布，也不覆盖任何既有交付）。未推送、未签名、未改 CI、未发布。
+
+## 7. 覆盖边界
+
+- **Windows 实机未执行**：`makensis` 只是 Linux 交叉编译；`makensis.exe`、安装、快捷方式、首窗、
+  卸载、重解析点行为都没有在 Windows 上跑过（本机无 Windows、无 wine）。
+- **`provenance: "checkout"` 的含义限于输入来源**：它证明「计划声明的检出确实在这个提交上」，
+  不证明载荷或安装包由该检出的字节编译而成（例如构建机可能用另一个目录的编译产物当 `runtimeRoot`）。
+  记录里的 `note` 与本文都按这个口径表述。
+- **`source.root` 的内容未被核对**：入口只读 `HEAD` 与 `--show-toplevel`，不比对工作区是否干净
+  （未查 `git status`）、不比对 `runtimeRoot` 与该检出的关系、不校验签名或 tag。
+- **git 不可用时降级为声明值**：`source.root` 声明了但 git 读不到（未安装、权限、所有权）时不拒绝，
+  只把原因写进 `note`。这是为了让离线构建机仍能出候选；如果要强制核实，需要另一条开关（未做）。
+- **未覆盖**：真实数百 MB 载荷、Windows 上的 `windeployqt` 产物来源、CI 接入、
+  `verify-staged-runtime --profile=qt-native`、macOS（`platforms['macos-arm64'].status` 仍为 unavailable）。
+
+## 8. 已知取舍与遗留
+
+- 记录里同时保留了「声明的提交」与「核实到的检出」，两者可能不同（核实失败时）；`--check` 只复核
+  Setup 与载荷树，不复核当前检出——记录是快照，检出事后可能移动。
+- t175 其余 low 级观察（`--dry-run` 的固定输入校验弱于装配器、`plan.source.repository` 未被使用等）
+  本轮未处理，仍待后续任务。
+- t174 遗留的取舍不变：`stage-manifest.json` 带 `generatedAt` 故不入载荷树摘要（单列 sha256）；
+  锁里 windows-x64 的 `archive` 工件不随包，按「存在则校验、缺失记入 `qtArtifactsAbsent`」处理。

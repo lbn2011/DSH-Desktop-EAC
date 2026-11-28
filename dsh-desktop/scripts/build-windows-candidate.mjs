@@ -9,7 +9,11 @@
 // trustworthy:
 //
 //   1. the plan is data, not environment: every path is declared, absolute and free of
-//      "..", and the source commit is a pinned 40-character sha;
+//      "..", and the source commit is a pinned 40-character sha. When the plan also names
+//      the checkout it came from, that checkout has to be at that commit — the entry asks
+//      git about that one directory only, never about its own working directory, and never
+//      adopts a repository that merely encloses the inputs. Offline inputs without git
+//      metadata stay usable and their commit is recorded as a declared value;
 //   2. every pinned byte is verified *before* anything is assembled — the Qt artifact
 //      lock (platform status, provenance, artifact size+sha256 against the staged source
 //      directories), the fixed-input lock (launcher stub, node.exe, VC++ redistributable,
@@ -84,7 +88,12 @@ function usage() {
     '  schemaVersion  1',
     '  kind           "windows-native-candidate-plan"',
     '  platform       "windows-x64"',
-    '  source         { commit: <40 hex>, repository?: string }',
+    '  source         { commit: <40 hex>, root?: <absolute checkout>, repository?: string }',
+    '                 commit is data. With source.root the entry checks that this checkout is',
+    '                 at that commit and refuses otherwise; without it (offline inputs with no',
+    '                 git metadata) the commit is recorded as a declared value, not a verified',
+    '                 one. A matching checkout ties the record to the tree the inputs were',
+    '                 taken from — it is never presented as proof of what compiled the payload.',
     '  runtimeRoot    staged EAC runtime root (compiled dsh-desktop/lib, vendor/, kernel)',
     '  fixedInputs    fixed-input lock (launcher stub, node.exe, vc_redist, licences)',
     '  inputsRoot     directory the fixed-input lock resolves against (default: its own)',
@@ -170,6 +179,97 @@ function requireAbsolute(field, value) {
   return value;
 }
 
+function realPathOf(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return null;
+  }
+}
+
+// git, asked about one declared directory only. Never about the process working directory,
+// so a build that happens to run inside some unrelated repository cannot borrow its HEAD.
+// "safe.directory=*" only relaxes the ownership check for these read-only rev-parse calls:
+// a build machine routinely inspects a checkout that another user unpacked, and without it
+// git answers "dubious ownership" — which must never be mistaken for "no git metadata".
+function gitRevParse(root, ...args) {
+  const result = spawnSync('git', ['-c', 'safe.directory=*', '-C', root, 'rev-parse', ...args], {
+    encoding: 'utf8',
+  });
+  if (result.error !== undefined && result.error !== null) {
+    return { status: 'error', message: `git could not be run: ${result.error.message}` };
+  }
+  const stderr = `${result.stderr ?? ''}`.trim();
+  if (result.status !== 0) {
+    if (/not a git repository/i.test(stderr)) return { status: 'absent', message: stderr };
+    return { status: 'error', message: stderr.length > 0 ? stderr : `git exited ${result.status}` };
+  }
+  const value = `${result.stdout ?? ''}`.trim();
+  if (value.length === 0) return { status: 'absent', message: 'git printed no revision' };
+  return { status: 'ok', value };
+}
+
+// Separate what was verified from what was merely declared. The plan's commit is data; it
+// becomes a verified value only when the plan also names a checkout and that checkout is
+// demonstrably at that commit. Even then the record says what that does and does not mean:
+// it identifies the tree the inputs were taken from, it does not prove what compiled them.
+function resolveSource(source) {
+  const declared = (note) => ({
+    commit: source.commit,
+    provenance: 'declared',
+    checkout: null,
+    note: `declared value: ${note}`,
+  });
+  if (source.root === undefined) {
+    return declared('the plan names no source checkout, so the commit was not verified');
+  }
+  const root = requireAbsolute('source.root', source.root);
+  let stat = null;
+  try {
+    stat = fs.lstatSync(root);
+  } catch {
+    stat = null;
+  }
+  if (stat === null || !stat.isDirectory()) {
+    return declared(`${root} is not a directory, so the commit was not verified`);
+  }
+  const rootReal = realPathOf(root);
+  const top = gitRevParse(root, '--show-toplevel');
+  if (top.status === 'absent') {
+    return declared(`${root} carries no git metadata, so the commit was not verified`);
+  }
+  if (top.status === 'error') {
+    return declared(
+      `the plan declares a checkout but git could not inspect ${root} (${top.message}), so the commit was not verified`,
+    );
+  }
+  const toplevel = top.value;
+  const toplevelReal = realPathOf(toplevel);
+  if (rootReal === null || toplevelReal === null || toplevelReal !== rootReal) {
+    return declared(
+      `the nearest repository is ${toplevel}, which is not the declared checkout, so its HEAD was not used`,
+    );
+  }
+  const headResult = gitRevParse(root, 'HEAD');
+  if (headResult.status !== 'ok') {
+    return declared(`${root} is a git checkout without a readable HEAD (${headResult.message})`);
+  }
+  const head = headResult.value;
+  if (head !== source.commit) {
+    refuse(
+      `the source checkout is at ${head}, but the plan pins ${source.commit} (${root})`,
+    );
+  }
+  return {
+    commit: source.commit,
+    provenance: 'checkout',
+    checkout: { root, head, toplevel },
+    note:
+      'the checkout named by the plan is at this commit; that ties the record to the tree the ' +
+      'inputs were taken from, it is not a proof that the compiled payload came from this checkout',
+  };
+}
+
 function readPlan(file) {
   const planFile = path.resolve(file);
   if (!fs.existsSync(planFile)) refuse(`candidate plan is missing: ${planFile}`);
@@ -213,7 +313,7 @@ function readPlan(file) {
   }
   return {
     file: planFile,
-    source,
+    source: resolveSource(source),
     version: plan.version === undefined ? null : String(plan.version),
     outFile: plan.outFile,
     outDir: requireAbsolute('outDir', plan.outDir),
@@ -745,6 +845,7 @@ function check(file) {
         setup: { file: record.setup.file, size: stat.size, sha256: digest },
         stagedTree: tree === null ? null : { files: tree.files, bytes: tree.bytes, digest: tree.digest },
         lock: record.lock === undefined ? null : { file: record.lock.file, sha256: record.lock.sha256 },
+        source: record.source === undefined ? null : record.source,
       },
       null,
       2,

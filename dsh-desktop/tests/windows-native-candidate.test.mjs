@@ -466,6 +466,7 @@ function runCandidate(args, options = {}) {
     encoding: 'utf8',
     cwd: options.cwd ?? REPO,
     timeout: 120000,
+    ...(options.env === undefined ? {} : { env: options.env }),
   });
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
@@ -811,4 +812,151 @@ test('--check reports an installer that is gone', NEEDS_MAKENSIS, () => {
   const result = runCandidate(['--check', reportPath(plan.outDir)]);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /setup is missing/);
+});
+
+// ---------------------------------------------------------------- the source commit (t175 C1)
+//
+// The plan's commit is data: on its own it proves nothing. What the entry can do is check
+// the checkout the plan names, and be explicit about the difference between a commit it
+// verified and one it was merely told. git is only ever asked about that declared directory.
+
+const HAVE_GIT = spawnSync('git', ['--version'], { encoding: 'utf8' }).status === 0;
+const NEEDS_GIT = HAVE_GIT ? {} : { skip: 'git is not installed on this host' };
+
+function gitIn(cwd, args) {
+  return spawnSync(
+    'git',
+    ['-c', 'user.email=fixture@example.com', '-c', 'user.name=fixture', ...args],
+    { cwd, encoding: 'utf8' },
+  );
+}
+
+// A real, tiny checkout: source.root has to point at something like this.
+function makeCheckout(root, name = 'eac-src') {
+  const dir = path.join(root, name);
+  fs.mkdirSync(dir, { recursive: true });
+  writeFile(path.join(dir, 'README.md'), '# stand-in source checkout\n');
+  writeFile(path.join(dir, 'dsh-desktop', 'package.json'), '{"version":"6.1.0"}\n');
+  assert.equal(gitIn(dir, ['init', '--quiet']).status, 0);
+  assert.equal(gitIn(dir, ['add', '--all']).status, 0);
+  assert.equal(gitIn(dir, ['commit', '--quiet', '-m', 'fixture commit']).status, 0);
+  const head = gitIn(dir, ['rev-parse', 'HEAD']).stdout.trim();
+  assert.match(head, /^[0-9a-f]{40}$/);
+  return { dir, head };
+}
+
+test('refuses a plan whose commit is not the one the source checkout is at', NEEDS_GIT, () => {
+  const kase = fullCase('source-mismatch');
+  const checkout = makeCheckout(kase.root);
+  const pinned = 'f'.repeat(40);
+  const { file, plan } = candidatePlan(kase, { source: { commit: pinned, root: checkout.dir } });
+  const marker = markerMakensis(kase.root);
+
+  const dry = runCandidate(['--plan', file, '--dry-run', '--makensis', marker.path]);
+  assert.equal(dry.status, 1, 'the precheck must refuse a commit the checkout is not at');
+  assert.match(dry.stderr, /the source checkout is at [0-9a-f]{40}, but the plan pins f{40}/);
+  assert.ok(dry.stderr.includes(checkout.head), 'the refusal names the commit it actually found');
+  assert.ok(dry.stderr.includes(checkout.dir));
+
+  const built = runCandidate(['--plan', file, '--makensis', marker.path]);
+  assert.equal(built.status, 1, 'the full build must refuse the same plan');
+  assert.ok(!fs.existsSync(marker.marker), 'makensis must not run for a plan the checkout contradicts');
+  assert.ok(!fs.existsSync(path.join(plan.outDir, SETUP_NAME)), 'no installer may be written');
+  assert.ok(!fs.existsSync(reportPath(plan.outDir)), 'no record may be written');
+});
+
+test('records the checkout a matching commit came from, without claiming it built the payload', NEEDS_GIT, () => {
+  const kase = fullCase('source-match');
+  const checkout = makeCheckout(kase.root);
+  const { file } = candidatePlan(kase, { source: { commit: checkout.head, root: checkout.dir } });
+  const result = runCandidate(['--plan', file, '--dry-run']);
+  assert.equal(result.status, 0, result.stderr);
+  const printed = JSON.parse(result.stdout);
+  assert.equal(printed.source.commit, checkout.head);
+  assert.equal(printed.source.provenance, 'checkout');
+  assert.equal(printed.source.checkout.head, checkout.head);
+  assert.equal(printed.source.checkout.root, checkout.dir);
+  assert.match(
+    printed.source.note,
+    /it is not a proof that the compiled payload came from this checkout/,
+    'the record must not present the checkout as build provenance',
+  );
+});
+
+test('records a declared commit when the input carries no git metadata', NEEDS_GIT, () => {
+  const kase = fullCase('source-declared');
+  const plain = path.join(kase.root, 'offline-snapshot');
+  fs.mkdirSync(plain, { recursive: true });
+  writeFile(path.join(plain, 'README.md'), '# offline snapshot, no git metadata\n');
+
+  const withRoot = candidatePlan(kase, { source: { commit: 'a'.repeat(40), root: plain } });
+  const first = runCandidate(['--plan', withRoot.file, '--dry-run']);
+  assert.equal(first.status, 0, first.stderr);
+  const printedRoot = JSON.parse(first.stdout);
+  assert.equal(printedRoot.source.provenance, 'declared');
+  assert.equal(printedRoot.source.checkout, null);
+  assert.match(printedRoot.source.note, /carries no git metadata, so the commit was not verified/);
+
+  const noRoot = candidatePlan(kase, { source: { commit: 'b'.repeat(40) } });
+  const second = runCandidate(['--plan', noRoot.file, '--dry-run']);
+  assert.equal(second.status, 0, second.stderr);
+  const printedNone = JSON.parse(second.stdout);
+  assert.equal(printedNone.source.provenance, 'declared');
+  assert.equal(printedNone.source.checkout, null);
+  assert.match(printedNone.source.note, /names no source checkout, so the commit was not verified/);
+});
+
+test('does not adopt a repository that merely encloses the inputs', NEEDS_GIT, () => {
+  const kase = fullCase('source-enclosing');
+  const outer = makeCheckout(kase.root, 'outer-repo');
+  const inner = path.join(outer.dir, 'vendor', 'snapshot');
+  fs.mkdirSync(inner, { recursive: true });
+  writeFile(path.join(inner, 'README.md'), '# snapshot inside an unrelated repository\n');
+  const { file } = candidatePlan(kase, { source: { commit: 'f'.repeat(40), root: inner } });
+
+  // Run from inside the enclosing repository: its HEAD must not be mistaken for the input's.
+  const result = runCandidate(['--plan', file, '--dry-run'], { cwd: outer.dir });
+  assert.equal(result.status, 0, result.stderr);
+  const printed = JSON.parse(result.stdout);
+  assert.equal(printed.source.provenance, 'declared');
+  assert.equal(printed.source.checkout, null);
+  assert.match(printed.source.note, /which is not the declared checkout, so its HEAD was not used/);
+  assert.ok(!result.stdout.includes(outer.head), 'the enclosing repository HEAD must not leak into the record');
+});
+
+test('reads git only through the declared checkout, never the working directory', () => {
+  const source = fs.readFileSync(CANDIDATE, 'utf8');
+  assert.ok(!/process\.cwd\(/.test(source), 'the entry must not depend on the process working directory');
+  assert.ok(!/process\.chdir\(/.test(source));
+  assert.ok(!/git\s+clone|execSync|shell:\s*true/.test(source));
+  assert.match(source, /spawnSync\('git', \['-c', 'safe\.directory=\*', '-C', root, 'rev-parse'/, 'git is asked about the declared root only');
+  assert.ok(
+    !/carries no git metadata/.test(source.split('function resolveSource')[1].split('function readPlan')[0].replace(/\/\/.*$/gm, '')) ||
+      /top\.status === 'absent'/.test(source),
+    'an unreadable checkout must not be reported as one without git metadata',
+  );
+});
+
+test('records a declared commit when git cannot inspect the declared checkout', NEEDS_GIT, () => {
+  const kase = fullCase('source-git-error');
+  const checkout = makeCheckout(kase.root);
+  const fakeBin = path.join(kase.root, 'fake-bin');
+  fs.mkdirSync(fakeBin, { recursive: true });
+  const stub = path.join(fakeBin, 'git');
+  writeFile(stub, "#!/bin/sh\nprintf 'fatal: detected dubious ownership in repository\\n' >&2\nexit 128\n");
+  fs.chmodSync(stub, 0o755);
+  const { file } = candidatePlan(kase, { source: { commit: 'f'.repeat(40), root: checkout.dir } });
+
+  const result = runCandidate(['--plan', file, '--dry-run'], {
+    env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ''}` },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const printed = JSON.parse(result.stdout);
+  assert.equal(printed.source.provenance, 'declared');
+  assert.equal(printed.source.checkout, null);
+  assert.match(printed.source.note, /git could not inspect .* so the commit was not verified/);
+  assert.ok(
+    !/carries no git metadata/.test(printed.source.note),
+    'a checkout git could not read is not the same as one without git metadata',
+  );
 });
