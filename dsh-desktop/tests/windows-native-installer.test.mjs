@@ -1013,3 +1013,268 @@ test('the launcher stub can be built on its own', { skip: NEEDS_TOOLS }, () => {
   const members = listArchive(out);
   assert.deepEqual([...members.keys()].filter((name) => !name.startsWith('$PLUGINSDIR/')), []);
 });
+
+// ---------------------------------------------------------------- the uninstaller's contract
+//
+// A reference model of the reader half of the ownership record: the component rules that
+// installer.nsi's `un.eac_check_path` applies, plus the record framing (fixed header, F/D
+// lines, `# end` trailer). It is a model, not the uninstaller: NSIS cannot run here (this
+// host has no Windows and no wine), so the uninstaller's behaviour on Windows stays
+// unproven. The model is written from the same contract, and the tests below assert that
+// every rule in it also appears in the script, so the two cannot drift apart silently.
+const MAX_OWNED_PATH = 240;
+const RECORD_HEADER = '# EAC Qt installer ownership record';
+
+const READER_RULES = [
+  '路径为空',
+  '路径超过 240 个字符',
+  '路径是绝对路径',
+  '路径含通配符 *',
+  '路径含通配符 ?',
+  '路径含盘符或数据流冒号',
+  '路径含 POSIX 分隔符 /',
+  '路径含非法字符 |',
+  '路径含非法字符 <',
+  '路径含非法字符 >',
+  // NSIS writes a double quote inside a string as $\" , so the script's copy of this rule
+  // is escaped. The model keeps the plain character; the fragments below are what the
+  // script must contain.
+  '路径含非法字符 $\\"',
+  '路径含空分量（重复的分隔符）',
+  '路径含 .. 父目录引用',
+  '路径含 . 当前目录分量',
+  '路径以空格或点结尾',
+  '路径中有以空格结尾的目录名',
+];
+
+function checkOwnedPath(relative) {
+  if (relative === '') return '路径为空';
+  if (relative.length > MAX_OWNED_PATH) return '路径超过 240 个字符';
+  if (/^[\\/]/.test(relative)) return '路径是绝对路径';
+  if (relative.includes('*')) return '路径含通配符 *';
+  if (relative.includes('?')) return '路径含通配符 ?';
+  if (relative.includes(':')) return '路径含盘符或数据流冒号';
+  if (relative.includes('/')) return '路径含 POSIX 分隔符 /';
+  for (const char of ['|', '<', '>', '"']) {
+    if (relative.includes(char)) return `路径含非法字符 ${char}`;
+  }
+  for (const part of relative.split('\\')) {
+    if (part === '') return '路径含空分量（重复的分隔符）';
+    if (part === '..') return '路径含 .. 父目录引用';
+    if (part === '.') return '路径含 . 当前目录分量';
+    if (/[. ]$/.test(part)) return '路径以空格或点结尾';
+    if (/^ /.test(part)) return '路径中有以空格结尾的目录名';
+  }
+  return null;
+}
+
+function readOwnedRecordModel(text) {
+  const entries = [];
+  let header = false;
+  let trailer = false;
+  let reason = null;
+  for (const line of text.split('\r\n')) {
+    if (line === '') continue;
+    if (line.startsWith('#')) {
+      if (line === '# end') trailer = true;
+      else if (!header && line.startsWith(RECORD_HEADER)) header = true;
+      continue;
+    }
+    if (trailer) {
+      reason ??= '记录在结束标记之后还有内容';
+      continue;
+    }
+    if (!line.startsWith('F ') && !line.startsWith('D ')) {
+      reason ??= '既不是 F 也不是 D 开头';
+      continue;
+    }
+    entries.push({ kind: line[0], relative: line.slice(2) });
+    reason ??= checkOwnedPath(line.slice(2));
+  }
+  if (!trailer) reason ??= '没有 "# end" 结束标记';
+  if (!header) reason ??= '缺少固定头';
+  if (entries.length === 0) reason ??= '没有 F/D 条目';
+  return { entries, reason, header, trailer };
+}
+
+test('the record the builder writes is one the uninstaller rules accept', () => {
+  const { dest } = stagedPayload();
+  const { plan } = dryRun(dest);
+  const record = readRecord(plan.ownedRecord);
+  const model = readOwnedRecordModel(record.text);
+  assert.equal(model.reason, null, `the uninstaller's rules would refuse this record: ${model.reason}`);
+  assert.equal(model.entries.length, plan.ownedFiles + plan.ownedDirs);
+  // Nothing in the record can address a location outside the install root, which is what
+  // keeps %USERPROFILE%\.dsh, a custom DSH_HOME and %APPDATA%\Deepseek Harness EAC out of
+  // reach even before the reparse-point guard runs.
+  for (const entry of model.entries) {
+    assert.doesNotMatch(entry.relative, /^[\\/]/, `${entry.relative} is absolute`);
+    assert.ok(!entry.relative.split('\\').includes('..'), `${entry.relative} has a parent reference`);
+    const absolute = path.resolve('/install/root', ...entry.relative.split('\\'));
+    assert.ok(absolute.startsWith(`/install/root${path.sep}`), `${entry.relative} resolves outside the root`);
+  }
+});
+
+test('the uninstaller rules refuse a record that names a user location', () => {
+  // Every one of these points at data the installer does not own: the DSH home, a custom
+  // DSH_HOME, the app data directory, or a path outside the install root entirely.
+  const sentinels = [
+    '..\\..\\Users\\Fixture\\.dsh\\secret.txt',
+    '..\\..\\Users\\Fixture\\AppData\\Roaming\\Deepseek Harness EAC\\profile.json',
+    '..\\..\\Users\\Fixture\\custom-dsh-home\\config.json',
+    'dsh-desktop\\..\\..\\Users\\Fixture\\.dsh\\secret.txt',
+    'C:\\Users\\Fixture\\.dsh\\secret.txt',
+    '\\\\server\\share\\secret.txt',
+    '/Users/Fixture/.dsh/secret.txt',
+    'dsh-desktop\\assets\\*',
+    'dsh-desktop\\assets\\a?.txt',
+    'dsh-desktop\\assets\\a:b.txt',
+  ];
+  for (const sentinel of sentinels) {
+    const text = `${RECORD_HEADER} (UTF-16LE with BOM, CRLF, backslash separators).\r\nF ${sentinel}\r\n# end\r\n`;
+    assert.notEqual(readOwnedRecordModel(text).reason, null, `the rules must refuse ${sentinel}`);
+  }
+  // Truncation, a missing header and trailing content are refused too: a record that is not
+  // exactly what the builder writes is not a record to delete from.
+  const header = `${RECORD_HEADER} (UTF-16LE with BOM, CRLF, backslash separators).\r\n`;
+  assert.notEqual(readOwnedRecordModel(`${header}F EAC-Qt.exe\r\n`).reason, null, 'a truncated record');
+  assert.notEqual(readOwnedRecordModel(`F EAC-Qt.exe\r\n# end\r\n`).reason, null, 'a record without the header');
+  assert.notEqual(readOwnedRecordModel(`${header}F EAC-Qt.exe\r\n# end\r\nF dsh-desktop\\x\r\n`).reason, null, 'content after the trailer');
+  assert.notEqual(readOwnedRecordModel(`${header}# end\r\n`).reason, null, 'a record with no entries');
+  // And the script carries the same rules, so the model above is not inventing a contract.
+  const source = nsiSource();
+  for (const rule of READER_RULES) {
+    assert.ok(source.includes(rule), `installer.nsi no longer applies the rule ${JSON.stringify(rule)}`);
+  }
+  // A `..` component is refused as a component, never as a substring: a legal Windows name
+  // that merely contains two dots must survive, and the script must not test the raw string.
+  assert.doesNotMatch(source, /\$6 "\$3" "\.\."/, 'the script still looks for ".." anywhere in the path');
+  assert.match(source, /\$6 == "\.\."/, 'the script must compare a whole component with ".."');
+});
+
+test('every delete is guarded by the whole parent chain, files included', () => {
+  const section = uninstallSection();
+  const source = nsiSource();
+  assert.match(source, /Function un\.eac_guard_chain/);
+  assert.match(source, /GetFileAttributes\(t "\$INSTDIR"\)/, 'the install root itself is probed');
+  assert.match(source, /StrCpy \$R0 "\$R0\\\$6"/, 'the chain is walked one component at a time');
+  const guard = section.indexOf('Call un.eac_guard_chain');
+  const firstRmdir = section.indexOf('RMDir "$INSTDIR\\$3"');
+  const firstDelete = section.indexOf('Delete "$INSTDIR\\$3"');
+  assert.ok(guard !== -1 && firstRmdir !== -1 && firstDelete !== -1);
+  assert.ok(guard < firstRmdir, 'a directory is guarded before it is removed');
+  assert.ok(guard < firstDelete, 'a file is guarded before it is removed');
+  // One call site covers both branches, so no branch can skip the guard.
+  assert.equal(section.match(/Call un\.eac_guard_chain/g).length, 1);
+});
+
+test('a skipped or failed entry keeps the recovery metadata', () => {
+  const section = uninstallSection();
+  const skipped = section.indexOf('$R5 != 0');
+  const failed = section.indexOf('$R6 != 0');
+  const deleteRecord = section.indexOf('Delete "$INSTDIR\\${EAC_OWNED}"');
+  const deleteKey = section.indexOf('DeleteRegKey HKLM "Software\\${EAC_APP_ID}"');
+  assert.ok(skipped !== -1 && failed !== -1 && deleteRecord !== -1 && deleteKey !== -1);
+  assert.ok(skipped < deleteRecord && skipped < deleteKey, 'a skipped entry must stop the metadata cleanup');
+  assert.ok(failed < deleteRecord && failed < deleteKey, 'a failed delete must stop the metadata cleanup');
+  // Skipping is not a note in the log: it aborts the run before the record and the registry
+  // entries are removed, so a second run can still finish the job.
+  // The skip check must itself abort: the failure check that follows it aborts too, so a
+  // Goto anywhere before the cleanup would pass for the wrong reason.
+  const skipBlock = section.slice(skipped, failed);
+  assert.match(skipBlock, /Goto eac_uninstall_end/, 'the skip check itself must abort the run');
+  assert.match(skipBlock, /MessageBox/, 'a skipped entry is reported, not only logged');
+  assert.match(section, /安装记录与注册表项均已保留/);
+});
+
+test('the deleting pass reads the validated record from the same handle', () => {
+  const section = uninstallSection();
+  assert.equal(section.match(/FileOpen/g).length, 1, 'the record is opened once, not once per pass');
+  const validateDone = section.indexOf('eac_validate_done');
+  const deleteLoop = section.indexOf('eac_delete_loop');
+  const deleteDone = section.indexOf('eac_delete_done');
+  assert.ok(validateDone !== -1 && deleteLoop !== -1 && deleteDone !== -1 && validateDone < deleteLoop);
+  assert.doesNotMatch(
+    section.slice(validateDone),
+    /FileOpen/,
+    'once validated, the record is never opened again: the deleted bytes are the validated bytes',
+  );
+  assert.doesNotMatch(
+    section.slice(deleteLoop, deleteDone),
+    /FileClose/,
+    'the deleting pass must not close and reopen the record',
+  );
+  assert.equal(section.match(/FileSeek \$9 2 SET/g).length, 2, 'the deleting pass rewinds the same handle');
+  const revalidate = section.indexOf('Call un.eac_check_path', deleteLoop);
+  const firstDelete = section.indexOf('Delete "$INSTDIR\\$3"');
+  assert.ok(revalidate !== -1 && revalidate < firstDelete, 'every line is re-validated in the deleting pass');
+  assert.match(section, /发生了变化/, 'a record that changed after validation aborts the delete');
+});
+
+test('build.mjs requires every staged executable to be a regular file', () => {
+  const marker = markerMakensis('five-files');
+  const cases = [
+    ['installerStub', STUB],
+    ['stubNode', STUB_NODE],
+    ['bundledNode', BUNDLED_NODE],
+    ['launcher', ENTRY],
+    ['vcRedist', 'vc_redist.x64.exe'],
+  ];
+  for (const [field, relative] of cases) {
+    const payload = copyPayload(`five-${field}`);
+    const target = path.join(payload, ...relative.split('/'));
+    fs.rmSync(target);
+    fs.mkdirSync(target, { recursive: true });
+    writeFile(path.join(target, 'decoy.txt'), 'a directory where a file was promised\n');
+    const out = path.join(scratch(`five-out-${field}`), 'Setup.exe');
+    const result = buildRun([
+      '--payload',
+      payload,
+      '--out',
+      out,
+      '--work',
+      scratch(`five-work-${field}`),
+      '--makensis',
+      marker.script,
+    ]);
+    assert.equal(result.status, 1, `${field} as a directory must be refused: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /not a regular file/, `the refusal must say what is wrong (${field})`);
+    assert.match(result.stderr, new RegExp(field), `the refusal must name the field (${field})`);
+    assert.equal(fs.existsSync(out), false, `no installer may be written for ${field}`);
+    assert.equal(marker.called(), false, `makensis must not be called for ${field}`);
+  }
+});
+
+test('build.mjs refuses a payload path the uninstaller would have to reject', () => {
+  const long = copyPayload('long-path');
+  const segments = [];
+  while (segments.join('/').length < 260) segments.push(`segment-${segments.length}-abcdefghij`);
+  writeFile(path.join(long, ...segments, 'deep.txt'), 'deep\n');
+  const longRun = buildRun(['--payload', long, '--out', path.join(scratch('long-out'), 'Setup.exe'), '--work', scratch('long-work'), '--dry-run']);
+  assert.equal(longRun.status, 1, 'a path longer than the uninstaller accepts must be refused');
+  assert.match(longRun.stderr, /240/);
+
+  const forbidden = copyPayload('forbidden-name');
+  writeFile(path.join(forbidden, 'dsh-desktop', 'assets', 'a:b.txt'), 'a name Windows forbids\n');
+  const forbiddenRun = buildRun([
+    '--payload',
+    forbidden,
+    '--out',
+    path.join(scratch('forbidden-out'), 'Setup.exe'),
+    '--work',
+    scratch('forbidden-work'),
+    '--dry-run',
+  ]);
+  assert.equal(forbiddenRun.status, 1, 'a name Windows forbids must be refused at packaging time');
+  assert.match(forbiddenRun.stderr, /character Windows forbids/);
+});
+
+test('build.mjs keeps a legal name that merely contains two dots', () => {
+  const payload = copyPayload('double-dot');
+  writeFile(path.join(payload, 'dsh-desktop', 'assets', 'release..notes.txt'), 'legal\n');
+  const { plan } = dryRun(payload);
+  const record = readRecord(plan.ownedRecord);
+  assert.ok(record.text.includes('dsh-desktop\\assets\\release..notes.txt'), 'the name must reach the record intact');
+  const model = readOwnedRecordModel(record.text);
+  assert.equal(model.reason, null, `a legal double-dot name must not be refused: ${model.reason}`);
+});

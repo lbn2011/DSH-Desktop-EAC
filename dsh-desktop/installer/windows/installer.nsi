@@ -197,14 +197,19 @@ Section "Install"
 SectionEnd
 
 ; ---------------------------------------------------------------------------
+; ---------------------------------------------------------------------------
 ; Uninstaller: the record is data, so it is validated before anything is deleted.
 ; ---------------------------------------------------------------------------
 
 ; One record line's path is untrusted input: the record is a plain file inside $INSTDIR, so
 ; the user (or anything else) can edit it. This refuses anything that is not a plain relative
-; path staying inside $INSTDIR: absolute paths, `..`, wildcards, drive/stream colons, POSIX
-; separators (the record only ever uses backslashes), characters Windows forbids, over-long
-; paths, and names Windows would silently strip a trailing dot or space from.
+; path staying inside $INSTDIR: absolute paths, `..` components, wildcards, drive/stream
+; colons, POSIX separators (the record only ever uses backslashes), characters Windows
+; forbids, over-long paths, and names Windows would silently strip a trailing dot or space
+; from.
+; The check works on whole path components, so a legal Windows name that merely contains two
+; dots (release..notes.txt) is accepted, while a `..` component is refused. build.mjs writes
+; records with exactly this contract, so it never produces a record this function rejects.
 ; $R4 = "" when the path is acceptable, otherwise the reason.
 Function un.eac_check_path
   StrCpy $R4 ""
@@ -224,11 +229,6 @@ Function un.eac_check_path
   ${EndIf}
   ${If} $5 == "/"
     StrCpy $R4 "路径是绝对路径"
-    Return
-  ${EndIf}
-  ${UnStrLoc} $6 "$3" ".." ">"
-  ${If} $6 != ""
-    StrCpy $R4 "路径含 .. 父目录引用"
     Return
   ${EndIf}
   ${UnStrLoc} $6 "$3" "*" ">"
@@ -271,18 +271,94 @@ Function un.eac_check_path
     StrCpy $R4 "路径含非法字符 $\""
     Return
   ${EndIf}
-  StrCpy $5 $3 1 -1
-  ${If} $5 == " "
-  ${OrIf} $5 == "."
-    StrCpy $R4 "路径以空格或点结尾（Windows 会静默去掉，指向别的文件）"
-    Return
+  ; Component-wise checks: "." and ".." are directory references only as whole components.
+  StrCpy $5 "$3"
+  eac_check_component:
+    ${If} $5 == ""
+      Return
+    ${EndIf}
+    ${UnStrLoc} $8 "$5" "\" ">"
+    ${If} $8 == ""
+      StrCpy $6 "$5"
+      StrCpy $5 ""
+    ${Else}
+      StrCpy $6 $5 $8
+      StrLen $R7 $5
+      IntOp $R7 $R7 - $8
+      IntOp $R7 $R7 - 1
+      IntOp $8 $8 + 1
+      StrCpy $5 $5 $R7 $8
+    ${EndIf}
+    ${If} $6 == ""
+      StrCpy $R4 "路径含空分量（重复的分隔符）"
+      Return
+    ${EndIf}
+    ${If} $6 == ".."
+      StrCpy $R4 "路径含 .. 父目录引用"
+      Return
+    ${EndIf}
+    ${If} $6 == "."
+      StrCpy $R4 "路径含 . 当前目录分量"
+      Return
+    ${EndIf}
+    StrCpy $4 $6 1 -1
+    ${If} $4 == " "
+    ${OrIf} $4 == "."
+      StrCpy $R4 "路径以空格或点结尾（Windows 会静默去掉，指向别的文件）"
+      Return
+    ${EndIf}
+    StrCpy $4 $6 1
+    ${If} $4 == " "
+      StrCpy $R4 "路径中有以空格结尾的目录名"
+      Return
+    ${EndIf}
+    Goto eac_check_component
+FunctionEnd
+
+; Every entry is reached through a chain of directories inside $INSTDIR. Any one of them can
+; be replaced by a junction or symlink that points into a user location (%APPDATA%, the DSH
+; home, anywhere else), and then a delete of a plain child would land on the user's data. So
+; the whole chain, and the install root itself, is probed for FILE_ATTRIBUTE_REPARSE_POINT
+; before every single delete; the caller skips the entry (and therefore its whole subtree,
+; because children are listed before their parent) when this reports a reason.
+; $3 = the validated relative path. $R4 = "" when the chain is plain, otherwise the reason.
+Function un.eac_guard_chain
+  StrCpy $R4 ""
+  System::Call 'kernel32::GetFileAttributes(t "$INSTDIR") i .r7'
+  ${If} $7 != -1
+    IntOp $7 $7 & 0x400
+    ${If} $7 != 0
+      StrCpy $R4 "安装根 $INSTDIR 是重解析点（junction/symlink）"
+      Return
+    ${EndIf}
   ${EndIf}
-  ${UnStrLoc} $6 "$3" " \" ">"
-  ${If} $6 != ""
-    StrCpy $R4 "路径中有以空格结尾的目录名"
-    Return
-  ${EndIf}
-  Return
+  StrCpy $R0 "$INSTDIR"
+  StrCpy $5 "$3"
+  eac_guard_loop:
+    ${If} $5 == ""
+      Return
+    ${EndIf}
+    ${UnStrLoc} $8 "$5" "\" ">"
+    ${If} $8 == ""
+      ; The last component is the entry itself; the caller probes that one separately.
+      Return
+    ${EndIf}
+    StrCpy $6 $5 $8
+    StrLen $R7 $5
+    IntOp $R7 $R7 - $8
+    IntOp $R7 $R7 - 1
+    IntOp $8 $8 + 1
+    StrCpy $5 $5 $R7 $8
+    StrCpy $R0 "$R0\$6"
+    System::Call 'kernel32::GetFileAttributes(t "$R0") i .r7'
+    ${If} $7 != -1
+      IntOp $7 $7 & 0x400
+      ${If} $7 != 0
+        StrCpy $R4 "父目录 $6 是重解析点（junction/symlink）"
+        Return
+      ${EndIf}
+    ${EndIf}
+    Goto eac_guard_loop
 FunctionEnd
 
 Section "Uninstall"
@@ -299,9 +375,14 @@ Section "Uninstall"
 
     ; ---- pass 1: validate the whole record. Nothing is deleted here, so a record that is
     ; malformed, truncated or hand-edited leaves the install exactly as it was.
+    ; The handle stays open after this pass: the deleting pass reads the same open file, so a
+    ; record swapped on disk after validation is not what gets acted on, and every line is
+    ; re-validated there anyway.
     StrCpy $R1 0        ; lines read
     StrCpy $R2 0        ; "# end" trailer seen
     StrCpy $R3 ""       ; first problem
+    StrCpy $R8 0        ; fixed header seen
+    StrCpy $R9 0        ; entries (F/D lines) seen
     FileOpen $9 "$INSTDIR\${EAC_OWNED}" r
     IfErrors eac_no_record
     FileSeek $9 2 SET   ; skip the UTF-16LE BOM the record is written with
@@ -327,6 +408,14 @@ Section "Uninstall"
         ${EndIf}
         Goto eac_validate_loop
       ${EndIf}
+      ; The first non-comment line has to be the header this recipe writes, so a file that
+      ; merely happens to contain "# end" is not mistaken for a complete record.
+      ${If} $R8 == 0
+        ${UnStrLoc} $6 "$1" "# EAC Qt installer ownership record" ">"
+        ${If} $6 == 0
+          StrCpy $R8 1
+        ${EndIf}
+      ${EndIf}
       StrCpy $2 $1 2
       ${If} $2 != "F "
       ${AndIf} $2 != "D "
@@ -335,6 +424,7 @@ Section "Uninstall"
         ${EndIf}
         Goto eac_validate_loop
       ${EndIf}
+      IntOp $R9 $R9 + 1
       ; The path, with its last character intact: an explicit length, never a negative one
       ; (a negative maxlen counts back from the end and silently eats the extension).
       StrLen $4 $1
@@ -348,55 +438,85 @@ Section "Uninstall"
       ${EndIf}
       Goto eac_validate_loop
     eac_validate_done:
-    FileClose $9
     ${If} $R2 != 1
       ${If} $R3 == ""
         StrCpy $R3 "记录没有 "# end" 结束标记（文件被截断）"
       ${EndIf}
     ${EndIf}
-    ${If} $R1 == 0
+    ${If} $R8 != 1
       ${If} $R3 == ""
-        StrCpy $R3 "记录为空"
+        StrCpy $R3 "记录缺少固定头（不是本安装程序写出的记录）"
+      ${EndIf}
+    ${EndIf}
+    ${If} $R9 == 0
+      ${If} $R3 == ""
+        StrCpy $R3 "记录里没有任何 F/D 条目"
       ${EndIf}
     ${EndIf}
     ${If} $R3 != ""
+      FileClose $9
       MessageBox MB_ICONSTOP|MB_OK "安装记录 $INSTDIR\${EAC_OWNED} 校验失败：$R3。$\r$\n$\r$\n为保护用户数据，未删除任何文件。安装记录与注册表项均已保留，修正或恢复记录后可重新运行卸载程序。"
       Goto eac_uninstall_end
     ${EndIf}
 
-    ; ---- pass 2: delete, from the validated record only.
-    StrCpy $R5 0        ; entries skipped because they are reparse points
+    ; ---- pass 2: delete, from the very same open handle, re-validating every line.
+    StrCpy $R5 0        ; entries skipped because the chain is (or leads through) a reparse point
     StrCpy $R6 0        ; entries that could not be deleted
-    FileOpen $9 "$INSTDIR\${EAC_OWNED}" r
-    IfErrors eac_no_record
+    StrCpy $R1 0
+    StrCpy $R2 0
+    StrCpy $R3 ""
     FileSeek $9 2 SET
     eac_delete_loop:
       ClearErrors
       FileReadUTF16LE $9 $1
       IfErrors eac_delete_done
       ${UnStrTrimNewLines} $1 $1
+      IntOp $R1 $R1 + 1
       ${If} $1 == ""
         Goto eac_delete_loop
       ${EndIf}
       StrCpy $2 $1 1
       ${If} $2 == "#"
+        ${If} $1 == "# end"
+          StrCpy $R2 1
+        ${EndIf}
         Goto eac_delete_loop
       ${EndIf}
+      ${If} $R2 == 1
+        StrCpy $R3 "第 $R1 行：记录在结束标记之后还有内容"
+        Goto eac_delete_abort
+      ${EndIf}
       StrCpy $2 $1 2
+      ${If} $2 != "F "
+      ${AndIf} $2 != "D "
+        StrCpy $R3 "第 $R1 行：既不是 F 也不是 D 开头"
+        Goto eac_delete_abort
+      ${EndIf}
       StrLen $4 $1
       IntOp $4 $4 - 2
       StrCpy $3 $1 $4 2
-      ${If} $2 == "D "
-        ; A junction or symlink inside the install directory can point at a user location.
-        ; Never follow one: skip it and report it instead of removing it.
-        System::Call 'kernel32::GetFileAttributes(t "$INSTDIR\$3") i .r7'
-        ${If} $7 != -1
-          IntOp $7 $7 & 0x400
-          ${If} $7 != 0
-            IntOp $R5 $R5 + 1
-            Goto eac_delete_loop
-          ${EndIf}
+      Call un.eac_check_path
+      ${If} $R4 != ""
+        StrCpy $R3 "第 $R1 行：$R4"
+        Goto eac_delete_abort
+      ${EndIf}
+      ; The parent chain of a file matters as much as that of a directory: if `assets` is
+      ; now a junction into a user location, the file under it has to be skipped too.
+      Call un.eac_guard_chain
+      ${If} $R4 != ""
+        IntOp $R5 $R5 + 1
+        Goto eac_delete_loop
+      ${EndIf}
+      ; The entry itself: never remove a junction or symlink, it is not a file we wrote.
+      System::Call 'kernel32::GetFileAttributes(t "$INSTDIR\$3") i .r7'
+      ${If} $7 != -1
+        IntOp $7 $7 & 0x400
+        ${If} $7 != 0
+          IntOp $R5 $R5 + 1
+          Goto eac_delete_loop
         ${EndIf}
+      ${EndIf}
+      ${If} $2 == "D "
         ClearErrors
         RMDir "$INSTDIR\$3"
         IfErrors 0 eac_delete_loop
@@ -408,11 +528,24 @@ Section "Uninstall"
       IfErrors 0 eac_delete_loop
         IntOp $R6 $R6 + 1
         Goto eac_delete_loop
+    eac_delete_abort:
+      FileClose $9
+      MessageBox MB_ICONSTOP|MB_OK "安装记录在通过校验之后发生了变化（$R3）。$\r$\n$\r$\n已停止删除，安装记录与注册表项均已保留；请检查安装目录后重新运行卸载程序。"
+      Goto eac_uninstall_end
     eac_delete_done:
     FileClose $9
+    ${If} $R2 != 1
+      MessageBox MB_ICONSTOP|MB_OK "安装记录在通过校验之后被截断（没有 "# end" 结束标记）。$\r$\n$\r$\n已停止删除，安装记录与注册表项均已保留。"
+      Goto eac_uninstall_end
+    ${EndIf}
 
+    ; A skipped entry means part of the install tree was not ours to remove. Report it and
+    ; keep the record and the registry entry, so the user can inspect and retry instead of
+    ; losing the only list of what this installer owns.
     ${If} $R5 != 0
+      MessageBox MB_ICONSTOP|MB_OK "跳过 $R5 个重解析点（junction/symlink），未跟随删除。$\r$\n$\r$\n这些条目及其子项未被删除，以免写入用户数据位置。安装记录与注册表项均已保留，未删除任何文件以外的用户数据。"
       DetailPrint "跳过 $R5 个重解析点（junction/symlink），未跟随删除。"
+      Goto eac_uninstall_end
     ${EndIf}
     ${If} $R6 != 0
       MessageBox MB_ICONSTOP|MB_OK "有 $R6 项未能删除（可能正在被占用）。$\r$\n$\r$\n安装记录 $INSTDIR\${EAC_OWNED} 与注册表项已保留：关闭 ${EAC_APP_NAME} 后重新运行卸载程序即可继续，也可按记录手工清理。"

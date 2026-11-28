@@ -1,196 +1,175 @@
-# Qt 原生 Windows 安装配方（第二轮：按 t165 五项发现修复）
+# Qt 原生 Windows 安装配方（第三轮：按 t167 四项发现修复）
 
-本轮对象：t165 对 `a6ed458` 的独立复审（verdict `needs_revision`，5 项发现）所指向的安装配方。
-目标仍是把 t140 的临时 NSIS 安装/启动流程变成可从已验证 staging 离线构建的小型可复现配方，
-区别是本轮按**生产者真实 schema** 消费载荷，并把卸载路径的信任边界收紧。
+本轮修 t167 的四条发现（F1 父链重解析点、F2 验证后重开可变记录、F3 五个必要文件可为目录、
+F4 构建与卸载的路径契约不一致）。基线 `8db1eeb`，本提交的改动全部落在
+`dsh-desktop/installer/windows/`、该配方的测试与本文档。
 
 ## 1. 结论
 
-| t165 发现 | 本轮修法 | 证据 |
+| 发现 | 修法 | 证据 |
 | --- | --- | --- |
-| T165-F1 blocker：`build.mjs` 把 `qt.app`（数组）当非空字符串，真实 staging 输出直接被拒 | `deriveQt()` 按真实 schema 读取：`qt.app` 必须是非空数组并逐项解析，`qt.addon`/`qt.plugin` 是单个包名；测试夹具不再手写 manifest，而是**跑真实 `stage-windows-native.mjs` 产出载荷**再交给 builder | 真实装配输出 dry-run exit 0；旧版同输入 exit 1 `qt.app is missing`（红相 21 条失败之一） |
-| T165-F2 high：只查字段非空与目录存在，不逐项解析 | 每个 `qt.app[i]`、`qt.addon`、`qt.plugin` 都要求解析到**常规文件**（`lstat` + `isFile()`）；app 列表须含 `.exe`、`.dll`、`qt.conf`；addon 必须是 `.node`、plugin 必须是 `.tgz`；全部在 `makensis` 之前拒绝 | 缺件矩阵 15 例，每例断言 exit 1 + 点名文案 + makensis 未被调用 + 无输出文件 |
-| T165-F3 high：`StrCpy $3 $1 -1 2` 连最后一个字符一起吃（`EAC-Qt.exe` → `EAC-Qt.ex`） | 改为显式长度：`StrLen $4 $1` + `IntOp $4 $4 - 2` + `StrCpy $3 $1 $4 2`；全文不得出现负 maxlen | 静态断言 + 记录侧回归（`a.txt`/`ab.txt`/`noext`/中文空格名逐字完整，`a.tx`/`noex` 不得出现） |
-| T165-F4 high：记录里的相对路径直接进 `Delete`/`RMDir`，无逐项校验、无 reparse 防护 | 卸载改成两遍：**pass 1 只校验不删**（行格式、`# end` 结束标记、非空、路径约束在安装根内、拒绝绝对路径/`..`/通配符/盘符冒号/POSIX 分隔符/非法字符/尾空格尾点/超 240 字符），任何一条不合格即整体拒绝并保留记录与注册表；**pass 2 才删**，删目录前用 `GetFileAttributes` 判 `FILE_ATTRIBUTE_REPARSE_POINT (0x400)` 跳过，删除失败计数并保留元数据 | 静态断言两遍顺序、六类拒绝原因、`# end`、`0x400`、`未删除任何文件`/`安装记录与注册表项均已保留`、无 `RMDir /r` |
-| T165-F5 medium：记录 UTF-8 写、`FileRead` 按 ANSI 页读 | 记录统一为 **UTF-16LE + BOM + CRLF + 反斜杠分隔 + `# end` 结尾**，卸载侧用 `FileReadUTF16LE` 且 `FileSeek $9 2 SET` 跳 BOM | 记录字节级断言（BOM、CRLF、末行 `# end`）；归档内 `.eac-qt-owned.txt` 与生成物逐字节相同；中文空格路径在记录里逐字完整 |
+| F1 文件删除不查父链、跳过仍清元数据 | 新增 `Function un.eac_guard_chain`，每条记录（文件与目录同一调用点）删除前从 `$INSTDIR` 起逐级探父链，命中 `0x400` 即拒绝；跳过或失败一律中止本轮并保留记录与注册表 | §5，静态断言 + 模型回归 |
+| F2 校验后重新打开记录 | 记录只打开一次，删除遍用 `FileSeek` 回到同一句柄，逐行重新校验，记录变化即中止 | §6 |
+| F3 五个必要文件可为目录 | `installerStub`/`stubNode`/`bundledNode`/`launcher`/`vcRedist` 改走 `requirePayloadFile`（`lstat().isFile()`），目录字段仍走 `requirePayloadDirectory` | §7，五项矩阵 |
+| F4 路径契约不一致 | 构建期与卸载期共用同一契约：≤240 字符、分量级拒 `.`/`..`、Windows 非法字符、尾空格尾点；`release..notes.txt` 这类合法名照常处理 | §8 |
 
-另修正上一版报告与 README 中的两处**不实表述**（见 §9）。
-
-未证明：本机无 Windows、无 wine，安装器与卸载器**从未被执行**；所有关于卸载行为的结论都是
-`installer.nsi` 与写记录那部分 JS 的静态读法，不是运行结果。
+作者套件 **42/42 通过**（exit 0），同一套件在基线 `8db1eeb` 上 **6 条失败**（§9）。
 
 ## 2. 基线与环境
 
-| 项 | 值 |
-| --- | --- |
-| 工作树 | `/data/qt-phase3/eac/wt/t141-lock`（分支 `phase3/t141-lock`） |
-| 基线提交 | `a6ed458`（t164 配方首版，父 `b309a72`） |
-| 本轮提交 | 见 `git log -1`；提交信息 `fix(installer): read the assembler's Qt schema and make the uninstaller verify its record`（报告不写自身 SHA：写进去会改变该 SHA） |
-| Node | v26.13.1 |
-| makensis | `/usr/bin/makensis` NSIS 3.11（`/usr/share/nsis/{Include,Stubs,Contrib}` 齐全） |
-| 归档工具 | `7z` 25.01（对 NSIS 安装包可 `l -slt` 列表、可 `x` 解出成员） |
-| 资源约束 | `flock -w 900 /data/qt-phase3/logs/verify.lock` + `systemd-run --scope -p CPUQuota=200% -p MemoryMax=4G`，全部命令以 uid 65534（nobody）非特权执行 |
-| 夹具 | KB 级：载荷 102 文件 / 432 KB，`TMPDIR=/dev/shm/t166-tmp` |
+- 工作树 `/data/qt-phase3/eac/wt/t141-lock`，分支 `phase3/t141-lock`，基线提交
+  `8db1eebcc53d761d5377a121d6cda38386ac03a1`（父 `a6ed458`）。
+- 工具链：`makensis` 3.11（`/usr/bin/makensis`，NSIS 3.11）、`7z` 25.01、Node v26.13.1。
+- **本机没有 Windows，也没有 wine**（`which wine wine64` 无输出）：安装器与卸载器从未执行。
+- 资源：全部命令在 `flock -w 900 /data/qt-phase3/logs/verify.lock` +
+  `systemd-run --scope -p CPUQuota=200% -p MemoryMax=4G` 下串行执行，测试与装配夹具均为
+  uid 65534 非特权、KB 级（`/dev/shm`）。
 
 ## 3. 修改路径
 
-```
-dsh-desktop/installer/windows/build.mjs
-dsh-desktop/installer/windows/installer.nsi
-dsh-desktop/installer/windows/README.md
-dsh-desktop/tests/windows-native-installer.test.mjs
-reports/windows-native-installer.md
-```
+1. `dsh-desktop/installer/windows/installer.nsi`（447 → 580 行）：新增 `un.eac_guard_chain`，
+   重写 `un.eac_check_path`（分量级判定），卸载段改为单句柄两遍。
+2. `dsh-desktop/installer/windows/build.mjs`：新增 `requirePayloadDirectory`，五个文件字段改走
+   `requirePayloadFile`，`auditOwnedName` 补 240 字符与分量级契约。
+3. `dsh-desktop/tests/windows-native-installer.test.mjs`（34 → 42 例）：新增 8 例覆盖本轮四项。
+4. `dsh-desktop/installer/windows/README.md`：重写「卸载器可删什么」一节（单句柄两遍、父链守卫、
+   跳过即中止、构建/卸载共用契约）。
+5. `reports/windows-native-installer.md`：本文档。
 
-未新增/删除文件；未改 `stage-windows-native.mjs`（生产者 schema 不动）、未改 CI、未推送。
+## 4. 与生产者的接口（未改生产者）
 
-## 4. 与生产者的接口（按真实 schema，不迁就夹具）
+`stage-windows-native.mjs` 一字未改。`build.mjs` 继续按它真实写出的 schema 消费载荷：
+`installerStub`（launcher 角色的 dest，如 `EAC-Qt.exe`）、`stubNode`（`node/node.exe`）、
+`bundledNode`（`dsh-desktop/vendor/node/node.exe`）、`launcher`（`dsh-desktop/scripts/desktop-launch.js`）、
+`vcRedist`（`vc_redist.x64.exe`）、`qt.cache`（目录）、`qt.app`（**数组**，逐项）、`qt.addon`（单个 `.node`）、
+`qt.plugin`（单个 `.tgz`）。测试仍然把真实装配脚本跑出来的 manifest 原样交给 `build.mjs`。
 
-`dsh-desktop/scripts/stage-windows-native.mjs` 的 `checkQtTree()`/`writeManifest()` 写出：
+本轮只收紧「这些字段必须是常规文件还是必须是目录」的类型判定：目录字段（`qt.cache`）要求
+`isDirectory()`，文件字段要求 `isFile()`。
 
-```json
-"qt": { "platform": "windows-x64",
-        "cache": "dsh-desktop/vendor/qt/windows-x64",
-        "app":    ["Qt6Core.dll", "dsh-qt-app.exe", "qt.conf", "plugins/platforms/qwindows.dll", "qml/…"],
-        "addon":  "qt-bridge.node",
-        "plugin": "deepseek-ai-dsh-qt-app-0.1.0.tgz" }
-```
+## 5. 验收一：父链守卫、元数据保留、用户数据哨兵
 
-- `app` 是**数组**（相对 `qt.cache/app` 的已部署文件），`addon`/`plugin` 是**单个包名**（相对
-  `qt.cache/addon`、`qt.cache/plugin`）。三个形状各按各的读，不做统一化。
-- 测试的 `stagedPayload()` 直接跑真实装配脚本得到这份 manifest，`build.mjs` 拿到的是原样文件：
-  没有一份手写的 manifest 参与通过路径。
-- 拒绝条件（全部 exit 1，且都在 `makensis` 之前）：manifest 不是 `windows-native-stage` /
-  不是 `windows-x64`；`qt` 缺失；`qt.app` 不是非空数组；任一 app 文件、addon、plugin 缺失或
-  不是常规文件；app 列表无 `.exe`、无 `.dll`、无 `qt.conf`；`qt.addon` 不是 `.node`；
-  `qt.plugin` 不是 `.tgz`；`installerStub` 不是 `.exe`（错误文案点名 launcher JS）；
-  `stubNode`/`bundledNode`/`launcher`/`vcRedist` 缺失；`--out` 已存在或落在载荷内；
-  载荷里有非普通文件；用法错误 exit 2。
+**父链，文件与目录同一条路径。** `un.eac_guard_chain` 接收记录里的相对路径，先探
+`GetFileAttributes("$INSTDIR")` 本身，再用 `StrCpy $R0 "$R0\$6"` 逐级累加祖先，任一级
+`IntOp $7 $7 & 0x400` 非零即返回原因。删除遍里 `Call un.eac_guard_chain` 只有**一个调用点**，
+位于 `RMDir "$INSTDIR\$3"` 与 `Delete "$INSTDIR\$3"` 之前——`F ` 与 `D ` 两种记录都过同一处守卫，
+不存在「文件条目先执行所以绕过」的分支（这正是 t167-F1 的构造）。守卫之后还会探条目自身，
+所以指向用户的 junction 即使作为条目本身出现也会被跳过。
 
-## 5. 验收一：载荷消费、快捷方式、工作目录、空格路径、参数、卸载边界
+**跳过即中止。** 计数 `$R5`（被守卫跳过）与 `$R6`（删不掉）任一非零都 `MessageBox` 说明并
+`Goto eac_uninstall_end`；记录、`Uninstall.exe`、快捷方式、开始菜单目录与两个注册表键**全部保留**，
+用户可修好后重跑。测试断言 `$R5 != 0` 分支自身（到 `$R6 != 0` 之前的那一段）就含
+`Goto eac_uninstall_end` 与 `MessageBox`，避免「后面的失败分支也有 Goto」造成的假通过。
 
-- **载荷消费**：见 §4；真实装配输出的 102 个文件全部按原路径入包（§6 归档检查）。
-- **快捷方式目标**：`CreateShortCut "$DESKTOP\${EAC_APP_NAME}.lnk" "$INSTDIR\${EAC_STUB}" "" "$INSTDIR\${EAC_STUB}" 0`。
-  `${EAC_STUB}` 来自 manifest 的 `installerStub`（真实固定 launcher stub，必须是 `.exe`），
-  不是 launcher 的 JS 路径——若 manifest 把 `installerStub` 指向 JS，builder 直接拒绝。
-- **工作目录**：`SetOutPath "$INSTDIR"` 在 `CreateShortCut` 之前生效（NSIS 用 `$OUTDIR` 作快捷方式
-  工作目录），测试断言了这个先后顺序与第四个参数。
-- **带空格路径**：默认 `InstallDir "$PROGRAMFILES64\EAC Qt"` 自带空格；载荷根与输出路径全引号。
-  实测把输出写成 `/dev/shm/t166-evi/out/EAC-Qt Setup.exe`（含空格）编译通过。
-- **携带 Node 与 desktop-launch 参数**：桩执行
-  `"$EXEDIR\node\node.exe" "$EXEDIR\dsh-desktop\scripts\desktop-launch.js" --node "$EXEDIR\node\node.exe"`，
-  与既有验证流程（`scripts/desktop-launch.ts`，exit 3 = 载荷不全）一致；缺 node 或 entry 时先
-  `SetErrorLevel 3` 退出，不启动任何东西。
-- **卸载只处理安装程序拥有的内容**：
-  - 记录由 builder 遍历**即将打包的载荷**生成（`F ` 文件 / `D ` 目录，深度倒序），随包发布。
-  - pass 1 全量校验（格式、`# end`、路径约束在安装根内、拒绝越界/通配符/非法/截断），失败即不删。
-  - pass 2 只按已校验记录删；目录先判 `0x400` 重解析点，命中跳过。
-  - 收尾 `RMDir "$INSTDIR"`（无 `/r`），并提示保留 `%USERPROFILE%\.dsh`（或自定义 `DSH_HOME`）与
-    `%APPDATA%\Deepseek Harness EAC`；全文无对 `$PROFILE`/`$APPDATA`/`$LOCALAPPDATA`/`$DOCUMENTS`
-    的删除指令。
-  - 两条保护分支：注册表 `InstallDir` 与 `$INSTDIR` 不符（`eac_foreign_dir`）、记录缺失
-    （`eac_no_record`，只删自己的快捷方式）。
+**用户数据哨兵。** 卸载器全文没有 `RMDir /r`，不出现对 `$PROFILE`/`$APPDATA`/`$LOCALAPPDATA`/
+`$DOCUMENTS` 的删除，结束提示明确列出保留 `%USERPROFILE%\.dsh`（或自定义 `DSH_HOME`）与
+`%APPDATA%\Deepseek Harness EAC`。更根本的一层在记录本身：`F`/`D` 行只能是安装根内的相对路径，
+`..` 按**分量**拒绝（§8），所以一条记录无法表达「用户目录里的某个文件」。
 
-## 6. 验收二：先红后绿，真实 makensis + 归档检查
+**语义回归 vs Windows 实执行。** 测试里有一个按同一契约写的 reader 模型
+（`readOwnedRecordModel` + `checkOwnedPath`）：它解析构建器写出的真实记录（UTF-16LE BOM、CRLF、
+`F `/`D `、`# end`、固定头），并断言**构建器写出的每一条记录都被它接受**、每条路径解析后仍在
+安装根内；同时用一组恶意记录（`..\..\Users\Fixture\.dsh\secret.txt`、自定义 DSH_HOME、`%APPDATA%`
+下的 profile、`C:\…`、UNC、POSIX 绝对路径、通配符、冒号、截断、缺头、`# end` 之后还有内容、
+空记录）断言**全部被拒**。为了不让模型与脚本各说各话，另有一条断言要求脚本源码里出现模型用到的
+每一条规则文案。这是**语义回归**：它证明契约两侧一致，**不证明卸载器在 Windows 上的行为**——
+后者仍未执行（§10）。
 
-### 6.1 红相（新测试跑在旧配方上）
+## 6. 验收二：删除只使用已验证的那份字节
 
-`git archive a6ed458 dsh-desktop | tar -x -C /dev/shm/t166-old`（不建 worktree、不动 `.git`），
-把本轮测试文件拷进去执行：
+记录只 `FileOpen` 一次。pass 1 校验（固定头 `# EAC Qt installer ownership record` 必须出现在首个
+非注释行、条目数非零、每行格式、`# end`、每条路径规则），通过后**不关闭**；pass 2 用
+`FileSeek $9 2 SET` 回到同一句柄、逐行重读，并**重新**做格式与路径校验，一旦不一致走
+`eac_delete_abort`（文案含「发生了变化」），不删任何东西。
 
-```
-tests 34 / pass 13 / fail 21
-```
+测试断言：卸载段内 `FileOpen` 恰好 1 次；`eac_validate_done` 之后不再出现 `FileOpen`；
+`eac_delete_loop` 到 `eac_delete_done` 之间没有 `FileClose`；`FileSeek $9 2 SET` 恰好 2 次；
+删除循环里 `Call un.eac_check_path` 出现在首个 `Delete` 之前。也就是说，「验证过的内容」与
+「被删的内容」是同一句柄上的同一份字节，中途替换文件不会让删除遍读到未经校验的路径。
 
-失败的 21 条正是五项发现的守卫：`accepts the manifest the assembler writes`（F1）、
-`refuses the string-shaped qt.app`（F1）、15 个缺件子用例（F2）、
-`ownership record keeps every path intact`（F5）、
-`strips the record prefix without losing the last character`（F3）、
-`uninstaller validates the whole record before it deletes anything` / `never follows a reparse point`
-/ `removes only what the installer owns`（F4），以及依赖真实载荷的三条 makensis 用例（被 F1 挡住）。
-通过的 13 条是旧版本来就对的静态守卫（define 守卫、无机器路径、快捷方式目标/工作目录、stub 参数、
-非装配树拒绝、用法退出码等），说明红相是精确定位而非整体崩溃。
+## 7. 验收三：五个必要文件必须是常规文件
 
-### 6.2 绿相（本轮）
+`installerStub`、`stubNode`、`bundledNode`、`launcher`、`vcRedist` 现在都走
+`requirePayloadFile()`（`lstatSync().isFile()`，拒绝符号链接与非普通文件，文案
+`… is not a regular file: <绝对路径>`）；`qt.cache` 仍走 `requirePayloadDirectory()`
+（`isDirectory()`），文件字段与目录字段的判定不再混用。
+
+矩阵（新增 1 例、5 个子场景）：把真实装配载荷复制一份，把上述每个字段指向的文件换成同名目录，
+再跑 `build.mjs`（`--makensis` 指向记录调用的替身）→ 每例断言 **exit 1**、stderr 含
+`not a regular file` 与字段名、**输出文件不存在**、**makensis 未被调用**。t167 的复现里
+`node/node.exe` 变成目录时旧版仍能真实编译出 188 524 B 安装包，本轮该场景在 makensis 之前即被拒。
+
+## 8. 验收四：构建与卸载共用一个路径契约
+
+`auditOwnedName()` 现在按**反斜杠形态**计长（`MAX_OWNED_PATH = 240`），并逐分量检查：
+空分量、`.`、`..`、尾空格尾点、首空格、Windows 非法字符 `* ? : | < >`、控制字符与 `"`。
+卸载侧 `un.eac_check_path` 用同样的判据（`$6 == ".."` 比较整个分量，而不是在整串里找 `..` 子串），
+因此 `release..notes.txt` 这种合法名不会被误拒，而 `..\..\x` 一定被拒。
+
+回归：①超长路径——在载荷里造 > 260 字符的深路径，`build.mjs` exit 1 且文案含 `240`；
+②非法字符——`dsh-desktop/assets/a:b.txt`（在 Linux 上能存在、在 Windows 上非法）exit 1，
+文案含 `character Windows forbids`；③合法双点名——`release..notes.txt` 打包成功，记录里保留完整
+`dsh-desktop\assets\release..notes.txt`，且被 reader 模型接受。三例都走「构建器 → 记录 → 消费者
+规则」的完整链路，而不是只断言 writer 的字节完整。
+
+## 9. 红绿与命令
+
+**红相**（同一套件跑在基线代码上）：`git archive 8db1eeb dsh-desktop | tar -x -C /dev/shm/t168-old`
+（不建 worktree、不动 `.git`），把本轮的测试文件拷进去运行 →
+`tests 42 / pass 36 / fail 6`，失败的正是本轮四项的守卫：
+
+- `the uninstaller rules refuse a record that names a user location`（F4 reader 侧）
+- `every delete is guarded by the whole parent chain, files included`（F1）
+- `a skipped or failed entry keeps the recovery metadata`（F1）
+- `the deleting pass reads the validated record from the same handle`（F2）
+- `build.mjs requires every staged executable to be a regular file`（F3）
+- `build.mjs refuses a payload path the uninstaller would have to reject`（F4 writer 侧）
+
+**绿相**（本工作树，非特权、共享锁、CPU 200%/4G）：
 
 ```
 flock -w 900 /data/qt-phase3/logs/verify.lock \
   systemd-run --scope -q -p CPUQuota=200% -p MemoryMax=4G \
   setpriv --reuid=65534 --regid=65534 --clear-groups \
-  env HOME=/dev/shm/t166-home TMPDIR=/dev/shm/t166-tmp \
+  env HOME=/dev/shm/t168-home TMPDIR=/dev/shm/t168-tmp \
   node --test dsh-desktop/tests/windows-native-installer.test.mjs
-→ tests 34 / pass 34 / fail 0 / cancelled 0 / skipped 0, exit 0
 ```
 
-34 项 = 19 个顶层用例 + 15 个缺件子用例。
+→ `tests 42 / pass 42 / fail 0 / cancelled 0 / skipped 0`，exit 0（日志
+`/dev/shm/t168-tmp/verify-final.log`）。`git diff --check` exit 0。
 
-### 6.3 真实 makensis + 归档检查（用真实装配载荷）
+**真实 makensis 与归档检查**（同一真实装配载荷，uid 65534）：
 
 ```
 node dsh-desktop/installer/windows/build.mjs \
   --payload <stage-windows-native 的 dest> \
-  --out "/dev/shm/t166-evi/out/EAC-Qt Setup.exe" --work /dev/shm/t166-evi/work
-→ exit 0, installer 188 669 bytes（载荷 102 文件 / 432 KB）
+  --out "/dev/shm/t168-evi/out/EAC-Qt Setup.exe" --work /dev/shm/t168-evi/work
 ```
 
-`7z l -slt` 实测：`$PLUGINSDIR/{modern-wizard.bmp,nsDialogs.dll,System.dll,nsExec.dll}` + 全部载荷文件
-（含 `dsh-desktop/assets/目录 带空格/文件 名.txt`、`licenses/…`、`stage-manifest.json`）+ `.eac-qt-owned.txt`，
-**没有意外成员**；每项大小与源文件相同；抽样四件（stub、`node/node.exe`、中文空格路径、addon）`7z x`
-取出后与源文件逐字节相同；归档内 `.eac-qt-owned.txt` 与 `<work>` 里的生成物逐字节相同。
-`--stub-only` 产出 131 170 bytes，除 `$PLUGINSDIR/*` 外无成员。
+→ exit 0，`189 112 B`；`7z l -slt` 列出 **109** 个成员，`Uninstall.exe` 计数 **0**（NSIS 在安装时
+生成）；`--stub-only` → `131 170 B` 单文件。所有权记录实测：`EF BB BF` BOM + CRLF + 反斜杠分隔，
+`F dsh-desktop\assets\release..notes.txt`、`F dsh-desktop\assets\目录 带空格\文件 名.txt` 完整保留
+（末字未截断）。makensis 仅两条无害 `6010: … not referenced - zeroing code` 警告（安装段用不到
+`StrTrimNewLines`/`StrLoc`，卸载段用的是 `Un*` 变体）。
 
-所有权记录实测（`iconv -f UTF-16LE`）：BOM 后接 5 行 `#` 注释与 `F EAC-Qt.exe`、
-`F dsh-desktop\assets\目录 带空格\文件 名.txt` 等 CRLF 行，反斜杠分隔，末行 `# end`。
+## 10. 边界（未证明）
 
-## 7. 验收三：命令、资源、边界
-
-- 命令：`node --test dsh-desktop/tests/windows-native-installer.test.mjs`（exit 0，34/34）；
-  `git diff --check`（exit 0）。
-- 资源：全部重型命令走共享 `flock` + `CPUQuota=200%` + `MemoryMax=4G`，uid 65534；夹具 KB 级，
-  `TMPDIR=/dev/shm`。
-- 未做：推送、签名、写发布目录、覆盖 t75/t140 已交付 Setup、全量载荷复制、改 CI；
-  未改动未跟踪的 `?? node_modules` 与 `reports/t163-*`、`reports/t165-*` 复审证据。
-
-## 8. 本轮新实测事实（此前只是推断）
-
-1. `7z l -slt` **看不到** `Uninstall.exe`：卸载器由 NSIS 在安装时生成。因此「Setup 里带卸载器」
-   只能用 `WriteUninstaller` 静态断言，归档检查证明不了。
-2. `makensis` 不会自建 `--out` 的父目录（`Can't open output file`），builder 需自己 `mkdir -p`。
-3. `StrFunc.nsh` 的 `${StrLoc}` 有 5 个参数（`ResultVar|String|StrToSearchFor|CounterDirection`），
-   少给方向参数直接编译失败；`${Using:StrFunc} Name` 一条声明同时提供 `Name` 与 `UnName` 两份宏。
-4. `Unicode true` 不影响 `FileRead`：它仍按系统 ANSI 代码页解码，所以记录必须是 `FileReadUTF16LE`
-   + UTF-16LE BOM 的配对，UTF-8 记录无法还原中文路径。
-5. 本机**无 wine**（`which wine wine64` 无输出），卸载器无法在 Linux 上运行——这是 §1 末尾
-   「未证明」的技术原因，不是遗漏。
-
-## 9. 修正上一版报告中的不实表述
-
-- 旧 §9 第 1 条称「记录被手改只会导致少删，不会误删」。**不成立**：记录里的相对路径原先直接
-  进 `Delete`/`RMDir`，一条 `..\..\Users\…` 或 `*` 就足以越过安装根；且 `StrCpy -1 2` 的截断会把
-  `EAC-Qt.exe` 变成 `EAC-Qt.ex`，既不删自有文件，又可能命中同短名的用户文件。本轮已改为
-  删除前全量校验 + 路径约束 + reparse 跳过，这条断言才有依据。
-- 旧 §3 表称 app id「默认 `com.deepseek.dsh.desktop`（`--app-id` 可改）」。**不成立**：`build.mjs`
-  没有 `--app-id` 选项，`EAC_APP_ID` 由 builder 固定注入，安装器、卸载器与两个注册表键共用这一份
-  定义；改身份必须改 `build.mjs`。README 已同步改正。
-
-## 10. 边界（未证明项）
-
-- **未在真实 Windows 上运行**：安装、卸载、快捷方式、首窗、`vc_redist` 返回码分支、超长路径策略、
-  重解析点跳过、两遍式卸载的实际行为均未实测；本轮只有 Linux 交叉编译 + NSIS 静态断言 + 归档检查。
-- **卸载器读取记录**未在 Windows 上验证：`FileReadUTF16LE` 的正确性由静态读法与字节级记录断言支撑，
-  归档解包通过不能替代它。
-- **未用真实大载荷**（真实 staging 输出约数百 MB）：接口字段取自真实装配脚本，载荷是 KB 级等价夹具。
-- **未接 CI**：替换 Windows `tauri build` 分支的 CI 步骤（t158 F4）与
-  `verify-staged-runtime.mjs --profile=qt-native`（t158 F3）不在本任务 inScope，故现有 verify 脚本
-  仍会把 Qt 载荷判 FAIL。
-- **不透传 `--web`**：桩沿用既有验证流程的参数集（`--node`），与 `desktop-launch.ts` 已验证路径一致。
-- **未签名**：无 Authenticode、无时间戳（与 t75/t140 一致）。
-- **未跑全仓 `npm test`**：工作树无 `node_modules`（基线同样缺）与 `tsc` 产物，只跑本任务的 `.mjs` 用例。
-- **macOS 缺口**：配方只覆盖 `windows-x64`；`stage-manifest` 中 `macos-arm64` 仍为 unavailable。
+- **卸载器从未执行**。本机无 Windows、无 wine。§5/§6/§8 关于卸载器的结论全部是
+  `installer.nsi` 的静态读法 + 按同一契约写的 reader 模型；模型与脚本的一致性由「脚本必须包含
+  模型的每条规则文案」保证，但这仍是**两条各自实现的契约**，不是同一次执行。
+- 因此以下事实仍未被观测：`FileReadUTF16LE` 对中文路径的实际还原、`FileSeek` 回到 BOM 后的
+  行为、`GetFileAttributes` 对真实 junction 的返回、`Delete`/`RMDir` 在真实用户目录上的效果、
+  安装器页面与快捷方式首窗。
+- 未跑：真实数百 MB 载荷的整包编译（本轮载荷为 KB 级，109 个成员）、CI 接线、
+  `verify-staged-runtime.mjs --profile=qt-native`（仍会把 Qt 载荷判 FAIL，属另一任务）、
+  全仓 `npm test`、macOS（锁内如实标为 unavailable）。
+- 未签名、未写发布目录、未推送。
 
 ## 11. 遗留（low，非阻塞）
 
-1. 记录文件没有校验和：截断由 `# end` 兜住，但「内容被整体替换成另一份自洽记录」无法发现；
-   可考虑加一行总长度或哈希。
-2. 240 字符上限是保守估计，未在 Windows 实机上按 `MAX_PATH` 与长路径策略校准。
-3. 载荷内大小写仅异名的冲突由装配侧（`stage-windows-native.mjs`）审计，安装器侧不重复检查（职责边界）。
+- `6010` 警告来自安装段未使用 `StrTrimNewLines`/`StrLoc`（只在卸载段用 `Un*` 变体），无害但会
+  出现在构建日志里。
+- 记录里只有「固定头 + F/D 行 + `# end`」，没有条目总数与校验和；若有人手工删掉若干行并保留
+  `# end`，记录仍会被接受（后果是少删，不是误删——路径约束在 §8 已保证）。
+- `build.mjs` 的 240 字符上限按反斜杠形态计长，与 Windows 的 260 字符 `MAX_PATH` 之间留了余量，
+  但没有按安装根的实际长度动态计算。

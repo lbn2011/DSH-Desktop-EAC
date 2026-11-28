@@ -108,25 +108,38 @@ half-written copy, an editor that dropped the tail) is detected instead of being
 ## What the uninstaller may delete
 
 The record is a plain file inside the install directory, so the uninstaller treats it as
-untrusted input and works in two passes.
+untrusted input: it validates the whole record first and deletes nothing until that has passed.
 
-**Pass 1 validates and deletes nothing.** Every line must be blank, a `#` comment, or start
-with `F ` or `D `; the record must end with `# end` and must not be empty. Each path is
-re-read with an explicit length (`StrLen` + `IntOp … - 2` + `StrCpy $3 $1 $4 2`) so that
-stripping the two-character prefix cannot touch the last character of the name — the failure
-mode that turned `EAC-Qt.exe` into `EAC-Qt.ex`. Each path is then refused if it is empty,
-longer than 240 characters, absolute (leading `\` or `/`), contains `..`, a wildcard, a colon,
-a POSIX separator, a character Windows forbids, or a trailing space or dot, or a component that
-ends with a space. Anything rejected stops the uninstall before a single file is removed, with
-the reason and the line number on screen, and the record and registry entries are left in place
-so the user can fix the record and retry.
+**One handle, two passes.** The record is opened once. Pass 1 validates it; the deleting pass
+then rewinds the same handle with `FileSeek` and re-reads it. Nothing between the two passes can
+reopen the file, so the bytes that were validated are the bytes that are acted on — a record
+swapped for a different one after validation cannot redirect a single delete. The deleting pass
+still re-applies the format and path checks line by line, and aborts if the record changed.
 
-**Pass 2 deletes, from the validated record only.** Directories are removed deepest first, as
-written. Before removing a directory the uninstaller asks `GetFileAttributes` and skips it if
-`FILE_ATTRIBUTE_REPARSE_POINT` (`0x400`) is set: a junction or symlink planted inside the
-install directory would otherwise make `RMDir` reach into a user location. Skips and failures
-are counted and reported; if anything could not be removed, the record and registry keys are
-kept so a second run can continue.
+**What a record must look like.** A fixed header line (`# EAC Qt installer ownership record`)
+must appear before the first entry, every non-comment line must start with `F ` or `D `, at
+least one entry must exist, and the last non-empty line must be `# end`. A truncated record, a
+record without the header, a record with content after `# end`, or an empty one is refused.
+
+**Each path is checked as a path, not as a string.** The two-character prefix is stripped with
+an explicit length (`StrLen` + `IntOp … - 2` + `StrCpy $3 $1 $4 2`) so the last character of the
+name survives — the failure mode that turned `EAC-Qt.exe` into `EAC-Qt.ex`. The path is then
+refused if it is empty, longer than 240 characters, absolute (leading `\` or `/`), contains a
+wildcard, a colon, a POSIX separator, or a character Windows forbids, or has a component that is
+empty, `.`, `..`, ends with a space or a dot, or starts with a space. `..` is refused as a whole
+component, so a legal name such as `release..notes.txt` is deleted normally while
+`..\..\Users\someone\.dsh` is not. Anything rejected stops the uninstall before a single file
+is removed, with the reason and the line number on screen, and the record and registry entries
+stay in place so the user can fix the record and retry.
+
+**Every delete is guarded, files included.** Before each entry is removed — file or directory —
+the uninstaller walks the entry's whole parent chain from `$INSTDIR` down, asking
+`GetFileAttributes` at each step, and refuses the entry if any ancestor carries
+`FILE_ATTRIBUTE_REPARSE_POINT` (`0x400`). A junction or symlink planted inside the install
+directory (say `assets` pointing at a user profile) therefore cannot make `Delete` or `RMDir`
+reach outside the install root. The entry itself is checked the same way. A guarded or failed
+entry is counted and reported, and — because skipping is not the same as finishing — the run
+aborts there: the record and the registry keys are kept so a second run can continue.
 
 Only after every recorded entry is gone does it remove the record, `Uninstall.exe`, the three
 shortcuts, the Start menu folder and the two registry keys, and then `RMDir "$INSTDIR"`
@@ -138,6 +151,14 @@ closing message names the DSH home and `%APPDATA%\Deepseek Harness EAC` as kept.
 Two further guards: the uninstaller reads `InstallDir` from `HKLM\Software\<app id>` and stops
 if it does not match `$INSTDIR` (the registry and the directory disagree — do nothing), and if
 the record is missing it removes only its own shortcuts and tells the user where the rest is.
+
+**The writer and the reader share one contract.** `build.mjs` applies the same rules before it
+writes a line: it refuses a payload whose paths exceed 240 characters, contain a component `.`
+or `..`, use a character Windows forbids, or end in a space or dot, and it refuses to package a
+staged tree in which `installerStub`, `stubNode`, `bundledNode`, `launcher` or `vcRedist` is
+anything but a regular file. So a record the builder writes is always one the uninstaller's
+rules accept — and a payload that could not be uninstalled safely is refused at packaging time
+rather than at uninstall time.
 
 The app identity is a single value: `build.mjs` passes `EAC_APP_ID`
 (`com.deepseek.dsh.desktop`) to `makensis`, and the installer, the uninstaller and both

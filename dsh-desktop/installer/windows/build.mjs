@@ -147,6 +147,22 @@ function requirePayloadPath(payload, field, value) {
   return normalized;
 }
 
+// The same for a field that names a directory. Kept separate from requirePayloadPath so the
+// type of every field is checked where it is used: a directory where a file is promised (or
+// the other way round) is a broken staging tree, not a path to normalise.
+function requirePayloadDirectory(payload, field, value) {
+  const normalized = requirePayloadPath(payload, field, value);
+  const absolute = path.join(payload, ...normalized.split('/'));
+  let stats;
+  try {
+    stats = fs.lstatSync(absolute);
+  } catch {
+    refuse(`${MANIFEST_NAME}.${field} is not in the payload: expected a directory at ${absolute}`);
+  }
+  if (!stats.isDirectory()) refuse(`${MANIFEST_NAME}.${field} is not a directory: ${absolute}`);
+  return normalized;
+}
+
 // A file the manifest promises, resolved under `root`. `lstat` on purpose: a staged tree is
 // link-free (stage-native-common.mjs validates that), so a link here means the manifest and
 // the tree disagree and the installer would ship something it cannot vouch for.
@@ -178,7 +194,7 @@ function deriveQt(payload, manifest) {
   if (qt === null || typeof qt !== 'object' || Array.isArray(qt)) {
     refuse(`${MANIFEST_NAME}.qt is null: a Qt-native installer needs the Qt runtime in the payload`);
   }
-  const cache = requirePayloadPath(payload, 'qt.cache', qt.cache);
+  const cache = requirePayloadDirectory(payload, 'qt.cache', qt.cache);
   const cacheDir = path.join(payload, ...cache.split('/'));
 
   if (!Array.isArray(qt.app) || qt.app.length === 0) {
@@ -222,7 +238,7 @@ function derivePlan(payload, opts) {
   // The shortcut target. This is the one path a mistake would turn into "double-clicking
   // the desktop icon opens Notepad", so the .exe requirement is explicit and the JS entry
   // is named in the error rather than silently accepted.
-  const installerStub = requirePayloadPath(payload, 'installerStub', manifest.installerStub);
+  const installerStub = requirePayloadFile(payload, 'installerStub', manifest.installerStub);
   if (!/\.exe$/i.test(installerStub)) {
     refuse(
       `installerStub must be an .exe (the staged launcher stub); ` +
@@ -230,10 +246,14 @@ function derivePlan(payload, opts) {
         `The launcher JS (${manifest.launcher}) is not an executable and must not be the shortcut target.`,
     );
   }
-  const stubNode = requirePayloadPath(payload, 'stubNode', manifest.stubNode);
-  const bundledNode = requirePayloadPath(payload, 'bundledNode', manifest.bundledNode);
-  const entry = requirePayloadPath(payload, 'launcher', manifest.launcher);
-  const vcRedist = requirePayloadPath(payload, 'vcRedist', manifest.vcRedist);
+  // These four are files, not just names: the launcher stub, the two copies of node.exe the
+  // stub and desktop-launch.js run on, and the VC++ redistributable the installer executes.
+  // A directory here would still satisfy "the path exists" and then ship an installer that
+  // cannot start, so each one is resolved to a regular file before makensis is called.
+  const stubNode = requirePayloadFile(payload, 'stubNode', manifest.stubNode);
+  const bundledNode = requirePayloadFile(payload, 'bundledNode', manifest.bundledNode);
+  const entry = requirePayloadFile(payload, 'launcher', manifest.launcher);
+  const vcRedist = requirePayloadFile(payload, 'vcRedist', manifest.vcRedist);
 
   const qt = deriveQt(payload, manifest);
 
@@ -365,8 +385,33 @@ function walkPayload(payload) {
   return { files, dirs };
 }
 
+// The record this file writes is validated by installer.nsi's `un.eac_check_path` before
+// anything is deleted, so the two sides have to agree on one path contract: every entry this
+// builder writes must be one the uninstaller accepts, otherwise the recipe produces an
+// install that can never be cleanly removed. The checks below are therefore the builder half
+// of that contract, and they run at packaging time, while the mistake is still cheap.
+const MAX_OWNED_PATH = 240;
+
 function auditOwnedName(relative) {
+  const windowsPath = relative.split('/').join('\\');
+  // The uninstaller refuses a path longer than this outright, so one over-long entry would
+  // make the whole record unusable rather than just that entry.
+  if (windowsPath.length > MAX_OWNED_PATH) {
+    refuse(
+      `payload path is longer than the ${MAX_OWNED_PATH} characters the uninstaller accepts ` +
+        `(${windowsPath.length}): ${windowsPath}`,
+    );
+  }
   for (const part of relative.split('/')) {
+    if (part === '' || part === '.' || part === '..') {
+      refuse(`payload path has a "." or ".." component, which the uninstaller refuses: ${JSON.stringify(relative)}`);
+    }
+    // Characters Windows forbids in a name. They can exist in a Linux staging tree, which is
+    // exactly how they would reach a Windows installer.
+    if (/[*?:|<>]/.test(part)) {
+      refuse(`payload name contains a character Windows forbids: ${JSON.stringify(relative)}`);
+    }
+    if (/[\x00-\x1f]/.test(part)) refuse(`payload name contains a control character: ${JSON.stringify(relative)}`);
     if (/[\r\n"]/.test(part)) refuse(`payload name contains a character the NSIS script cannot quote: ${relative}`);
     if (part !== part.trim()) refuse(`payload name has leading or trailing whitespace: ${JSON.stringify(relative)}`);
     if (/[. ]$/.test(part)) refuse(`payload name ends with a dot or space, which Windows drops: ${JSON.stringify(relative)}`);
