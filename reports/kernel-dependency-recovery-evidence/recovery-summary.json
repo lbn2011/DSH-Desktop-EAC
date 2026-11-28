@@ -1,0 +1,24 @@
+{
+ "generatedAt": "2026-11-28T15:53:47.969Z",
+ "lock": "/data/qt-phase3/eac/wt/t141-lock/dsh-desktop/package-lock.json",
+ "cache": "/usr/local/lib/nodejs/cache/_cacache",
+ "out": "/dev/shm/t179/run/cache",
+ "required": 306,
+ "exported": 306,
+ "bytes": 23656255,
+ "missing": [],
+ "note": "Produced by recover-kernel-tarballs.mjs against the npm cacache; paths are the task-private scratch dir, not the repository.",
+ "machine": {
+  "os": "Debian GNU/Linux 13 (trixie)",
+  "libc": "glibc 2.41",
+  "node": "v26.13.1"
+ },
+ "registry": {
+  "packagesInLock": 661,
+  "presentInCache": 487,
+  "bytesPresent": 265569150,
+  "missing": 174,
+  "missingAllOptional": true,
+  "missingLinuxX64Musl": 3
+ }
+}
