@@ -397,8 +397,28 @@ Section "Uninstall"
       ${EndIf}
       StrCpy $2 $1 1
       ${If} $2 == "#"
+        ; The header line is a comment too, so it has to be recognised *here*: this branch runs
+        ; before everything else and jumps straight back to the loop, so a header check placed
+        ; after it never sees the line at all. That is exactly how a record written by
+        ; build.mjs used to be refused as "missing its header" while the record was fine.
         ${If} $1 == "# end"
           StrCpy $R2 1
+          Goto eac_validate_loop
+        ${EndIf}
+        ${If} $R2 == 1
+          ${If} $R3 == ""
+            StrCpy $R3 "第 $R1 行：记录在结束标记之后还有内容"
+          ${EndIf}
+          Goto eac_validate_loop
+        ${EndIf}
+        ; The header has to come before the first F/D entry, so that a file which merely
+        ; mentions the header further down is not mistaken for a complete record.
+        ${If} $R8 == 0
+        ${AndIf} $R9 == 0
+          ${UnStrLoc} $6 "$1" "# EAC Qt installer ownership record" ">"
+          ${If} $6 == 0
+            StrCpy $R8 1
+          ${EndIf}
         ${EndIf}
         Goto eac_validate_loop
       ${EndIf}
@@ -407,14 +427,6 @@ Section "Uninstall"
           StrCpy $R3 "第 $R1 行：记录在结束标记之后还有内容"
         ${EndIf}
         Goto eac_validate_loop
-      ${EndIf}
-      ; The first non-comment line has to be the header this recipe writes, so a file that
-      ; merely happens to contain "# end" is not mistaken for a complete record.
-      ${If} $R8 == 0
-        ${UnStrLoc} $6 "$1" "# EAC Qt installer ownership record" ">"
-        ${If} $6 == 0
-          StrCpy $R8 1
-        ${EndIf}
       ${EndIf}
       StrCpy $2 $1 2
       ${If} $2 != "F "

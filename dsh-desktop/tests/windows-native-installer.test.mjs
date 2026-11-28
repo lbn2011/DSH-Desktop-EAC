@@ -1278,3 +1278,416 @@ test('build.mjs keeps a legal name that merely contains two dots', () => {
   const model = readOwnedRecordModel(record.text);
   assert.equal(model.reason, null, `a legal double-dot name must not be refused: ${model.reason}`);
 });
+
+// ------------------------------------------------- the production branches, executed
+//
+// The checks above model the record rules in JavaScript. That is not enough: the blocker a
+// supplement found lived in the *order of the production branches* — the record header is a
+// comment line, and the branch that skips comments ran before the header check, so a record
+// written by build.mjs could never be accepted however correct the individual rules were.
+// The checks below do not model the rules: they read the pass-1 statements out of
+// installer.nsi, compile them to jumps and execute them, so the order the branches run in is
+// the production order and a wrong order fails here.
+
+function nsiArgs(text) {
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === ' ' || ch === '\t') {
+      i += 1;
+      continue;
+    }
+    if (ch === ';' || ch === '#') break;
+    if (ch === '"') {
+      let value = '';
+      i += 1;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '$' && text[i + 1] === '\\') {
+          const code = text[i + 2];
+          value += code === '"' ? '"' : code === 'r' ? '\r' : code === 'n' ? '\n' : code === 't' ? '\t' : code;
+          i += 3;
+          continue;
+        }
+        value += text[i];
+        i += 1;
+      }
+      i += 1;
+      tokens.push({ kind: 'string', value });
+      continue;
+    }
+    let word = '';
+    while (i < text.length && !' \t'.includes(text[i]) && text[i] !== ';' && text[i] !== '#') {
+      word += text[i];
+      i += 1;
+    }
+    if (word === '') break;
+    tokens.push(/^\$R?\d$/.test(word) ? { kind: 'register', name: word } : { kind: 'bare', value: word });
+  }
+  return tokens;
+}
+
+function nsiCond(text) {
+  const tokens = nsiArgs(text);
+  assert.equal(tokens.length >= 3, true, `cannot read the condition: ${text}`);
+  return { left: tokens[0], op: tokens[1].value, right: tokens[2] };
+}
+
+function nsiParseList(lines, start) {
+  const list = [];
+  let i = start;
+  while (i < lines.length) {
+    const raw = lines[i].trim();
+    i += 1;
+    if (raw === '') continue;
+    if (/^\$\{(EndIf|Else|AndIf|OrIf)\}/.test(raw)) return { list, i, stop: raw };
+    if (raw.startsWith('${If}')) {
+      const conds = [{ mode: 'first', cond: nsiCond(raw.slice('${If}'.length)) }];
+      const bodies = [];
+      let elseList = [];
+      for (;;) {
+        const part = nsiParseList(lines, i);
+        i = part.i;
+        const stop = part.stop ?? '';
+        if (stop === '') {
+          bodies.push(part.list);
+          break;
+        }
+        if (stop.startsWith('${AndIf}') || stop.startsWith('${OrIf}')) {
+          bodies.push(part.list);
+          conds.push({
+            mode: stop.startsWith('${AndIf}') ? 'and' : 'or',
+            cond: nsiCond(stop.slice('${AndIf}'.length)),
+          });
+          continue;
+        }
+        bodies.push(part.list);
+        if (stop.startsWith('${Else}')) {
+          const tail = nsiParseList(lines, i);
+          i = tail.i;
+          elseList = tail.list;
+        }
+        break;
+      }
+      list.push({ type: 'if', conds, bodies, elseList });
+      continue;
+    }
+    if (raw.startsWith('${UnStrTrimNewLines}')) {
+      list.push({ type: 'trimnewlines', args: nsiArgs(raw.slice('${UnStrTrimNewLines}'.length)) });
+      continue;
+    }
+    if (raw.startsWith('${UnStrLoc}')) {
+      list.push({ type: 'unstrloc', args: nsiArgs(raw.slice('${UnStrLoc}'.length)) });
+      continue;
+    }
+    if (/^[\w.]+:$/.test(raw)) {
+      list.push({ type: 'label', name: raw.slice(0, -1) });
+      continue;
+    }
+    const statement = raw.match(/^([A-Za-z_][\w:]*)\s*(.*)$/);
+    assert.notEqual(statement, null, `cannot read the statement: ${raw}`);
+    const name = statement[1];
+    const rest = statement[2];
+    switch (name) {
+      case 'StrCpy':
+      case 'StrLen':
+      case 'IntOp':
+      case 'StrCmp':
+      case 'Goto':
+      case 'Call':
+      case 'ClearErrors':
+      case 'IfErrors':
+      case 'FileReadUTF16LE':
+      case 'FileOpen':
+      case 'FileSeek':
+      case 'MessageBox':
+      case 'FileClose':
+        list.push({ type: name, args: nsiArgs(rest), text: rest });
+        break;
+      case 'Return':
+        list.push({ type: 'Return' });
+        break;
+      default:
+        assert.fail(`installer.nsi uses a statement this reader does not model: ${raw}`);
+    }
+  }
+  return { list, i, stop: '' };
+}
+
+// Compiles the parsed statements to one flat instruction list with explicit jumps, so a
+// `Goto` may target a label at any nesting depth (the component loop does exactly that).
+function nsiCompile(list) {
+  const code = [];
+  const labels = new Map();
+  let serial = 0;
+  const walk = (nodes) => {
+    for (const node of nodes) {
+      if (node.type === 'label') {
+        labels.set(node.name, code.length);
+        continue;
+      }
+      if (node.type === 'if') {
+        assert.equal(node.conds.length, node.bodies.length, 'unbalanced ${If} branches');
+        for (let i = 0; i < node.bodies.length - 1; i += 1) {
+          assert.equal(node.bodies[i].length, 0, 'a ${AndIf}/${OrIf} body must be empty for this reader');
+        }
+        const endLabel = `__end${serial++}`;
+        const elseLabel = node.elseList.length > 0 ? `__else${serial++}` : endLabel;
+        code.push({ type: 'branch', conds: node.conds, target: elseLabel });
+        walk(node.bodies[node.bodies.length - 1]);
+        if (elseLabel !== endLabel) {
+          code.push({ type: 'jump', label: endLabel });
+          labels.set(elseLabel, code.length);
+          walk(node.elseList);
+        }
+        labels.set(endLabel, code.length);
+        continue;
+      }
+      code.push(node);
+    }
+  };
+  walk(list);
+  return { code, labels };
+}
+
+function nsiProgram() {
+  const lines = nsiSource().split('\n');
+  const loopAt = lines.findIndex((line) => line.trim() === 'eac_validate_loop:');
+  assert.notEqual(loopAt, -1, 'installer.nsi has no eac_validate_loop label');
+  const openAt = lines.findIndex((line) => /^\s*FileOpen \$9\b/.test(line));
+  assert.notEqual(openAt, -1, 'installer.nsi never opens the record');
+  // Start at the statements that initialise the pass-1 registers, so the reader runs the
+  // production initialisation instead of a copy of it held here.
+  let passStart = openAt;
+  while (passStart > 0 && /^\s*(StrCpy \$R\d|;|$)/.test(lines[passStart - 1])) passStart -= 1;
+  assert.equal(/^\s*StrCpy \$R8\b/.test(lines[passStart]) || lines.slice(passStart, openAt).some((line) => /^\s*StrCpy \$R8\b/.test(line)), true, 'the production pass must initialise $R8 before it reads');
+  let passEnd = -1;
+  for (let i = passStart; i < lines.length; i += 1) {
+    if (/^\s*FileClose \$9\s*$/.test(lines[i])) {
+      passEnd = i;
+      break;
+    }
+  }
+  assert.notEqual(passEnd, -1, 'installer.nsi never closes the record handle after validating it');
+  const pass1 = nsiCompile(nsiParseList(lines.slice(passStart, passEnd), 0).list);
+  const functions = new Map();
+  const from = lines.findIndex((line) => line.trim() === 'Function un.eac_check_path');
+  assert.notEqual(from, -1, 'installer.nsi has no un.eac_check_path');
+  const to = lines.findIndex((line, index) => index > from && line.trim() === 'FunctionEnd');
+  assert.notEqual(to, -1, 'un.eac_check_path is never closed');
+  functions.set('un.eac_check_path', nsiCompile(nsiParseList(lines.slice(from + 1, to), 0).list));
+  return { pass1, functions };
+}
+
+function nsiValue(token, regs) {
+  if (token.kind === 'register') return regs.get(token.name) ?? '';
+  const raw = token.value ?? '';
+  // NSIS expands registers inside quoted strings as well ("$1" is the value of $1, not the
+  // two characters), and the production statements rely on that.
+  return raw.includes('$') ? raw.replace(/\$R?\d/g, (name) => regs.get(name) ?? '') : raw;
+}
+
+function nsiTruth(cond, regs) {
+  const left = nsiValue(cond.left, regs);
+  const right = nsiValue(cond.right, regs);
+  switch (cond.op) {
+    case '==':
+      return left === right;
+    case '!=':
+      return left !== right;
+    case '>':
+      return Number(left) > Number(right);
+    case '<':
+      return Number(left) < Number(right);
+    default:
+      assert.fail(`installer.nsi uses a comparison this reader does not model: ${cond.op}`);
+  }
+}
+
+function nsiConds(conds, regs) {
+  let value = nsiTruth(conds[0].cond, regs);
+  for (let i = 1; i < conds.length; i += 1) {
+    const next = nsiTruth(conds[i].cond, regs);
+    value = conds[i].mode === 'and' ? value && next : value || next;
+  }
+  return value;
+}
+
+function nsiExec(program, state) {
+  const { code, labels } = program;
+  let ip = 0;
+  const at = (label) => {
+    assert.equal(labels.has(label), true, `installer.nsi jumps to a label this reader cannot find: ${label}`);
+    return labels.get(label);
+  };
+  while (ip < code.length) {
+    const statement = code[ip];
+    ip += 1;
+    switch (statement.type) {
+      case 'branch':
+        if (!nsiConds(statement.conds, state.regs)) ip = at(statement.target);
+        break;
+      case 'jump':
+        ip = at(statement.label);
+        break;
+      case 'StrCpy': {
+        const dest = statement.args[0].name;
+        let value = nsiValue(statement.args[1], state.regs);
+        if (statement.args.length >= 3) {
+          const maxlen = Number(nsiValue(statement.args[2], state.regs));
+          assert.equal(maxlen >= 0, true, 'installer.nsi must never use a negative StrCpy maxlen');
+          const offset = statement.args.length >= 4 ? Number(nsiValue(statement.args[3], state.regs)) : 0;
+          value = value.substr(offset, maxlen);
+        }
+        state.regs.set(dest, value);
+        break;
+      }
+      case 'StrLen':
+        state.regs.set(statement.args[0].name, String(nsiValue(statement.args[1], state.regs).length));
+        break;
+      case 'IntOp': {
+        const dest = statement.args[0].name;
+        const left = Number(nsiValue(statement.args[1], state.regs)) || 0;
+        const op = statement.args[2].value;
+        const right = Number(nsiValue(statement.args[3], state.regs)) || 0;
+        assert.equal(op === '+' || op === '-', true, `installer.nsi uses an IntOp this reader does not model: ${op}`);
+        state.regs.set(dest, String(op === '+' ? left + right : left - right));
+        break;
+      }
+      case 'StrCmp': {
+        const equal = nsiValue(statement.args[0], state.regs) === nsiValue(statement.args[1], state.regs);
+        const target = statement.args[equal ? 2 : 3];
+        if (target === undefined) break;
+        const label = nsiValue(target, state.regs);
+        if (label === '0' || label === '') break;
+        ip = at(label);
+        break;
+      }
+      case 'Goto':
+        ip = at(nsiValue(statement.args[0], state.regs));
+        break;
+      case 'Call': {
+        const name = nsiValue(statement.args[0], state.regs);
+        const body = state.functions.get(name);
+        assert.notEqual(body, undefined, `installer.nsi calls a function this reader does not model: ${name}`);
+        const signal = nsiExec(body, state);
+        const returned = signal === null || signal === undefined || signal.type === 'return';
+        assert.equal(returned, true, `goto out of ${name}`);
+        break;
+      }
+      case 'ClearErrors':
+        state.errors = false;
+        break;
+      case 'IfErrors':
+        if (state.errors) ip = at(nsiValue(statement.args[0], state.regs));
+        break;
+      case 'FileOpen':
+      case 'FileSeek':
+        // The record is supplied to the reader directly, so opening and rewinding it are no-ops.
+        state.errors = false;
+        break;
+      case 'FileReadUTF16LE': {
+        const line = state.input[state.cursor];
+        state.cursor += 1;
+        if (line === undefined) {
+          state.errors = true;
+          break;
+        }
+        state.errors = false;
+        state.regs.set(statement.args[1].name, line);
+        break;
+      }
+      case 'trimnewlines':
+        state.regs.set(statement.args[0].name, nsiValue(statement.args[1], state.regs).replace(/[\r\n]+$/, ''));
+        break;
+      case 'unstrloc': {
+        const found = nsiValue(statement.args[1], state.regs).indexOf(nsiValue(statement.args[2], state.regs));
+        state.regs.set(statement.args[0].name, found === -1 ? '' : String(found));
+        break;
+      }
+      case 'MessageBox':
+        state.messages.push(statement.text);
+        break;
+      case 'FileClose':
+        state.closed += 1;
+        break;
+      case 'Return':
+        return { type: 'return' };
+      default:
+        assert.fail(`installer.nsi uses a statement this reader does not model: ${statement.type}`);
+    }
+  }
+  return null;
+}
+
+// Runs the production pass-1 statements over a record and reports what they concluded.
+function runProductionPass1(record) {
+  const program = nsiProgram();
+  const state = {
+    regs: new Map(),
+    functions: program.functions,
+    input: record.text.split('\r\n'),
+    cursor: 0,
+    errors: false,
+    messages: [],
+    closed: 0,
+  };
+  const signal = nsiExec(program.pass1, state);
+  const reg = (name) => state.regs.get(name) ?? '';
+  return {
+    signal,
+    problem: reg('$R3'),
+    lines: Number(reg('$R1') || 0),
+    trailer: reg('$R2') === '1',
+    header: reg('$R8') === '1',
+    entries: Number(reg('$R9') || 0),
+    messages: state.messages,
+    closed: state.closed,
+  };
+}
+
+function recordWithoutHeader(record) {
+  const lines = record.text.split('\r\n').filter((line) => !line.includes('EAC Qt installer ownership record'));
+  return { ...record, text: lines.join('\r\n') };
+}
+
+test('the production uninstaller accepts the record the builder writes', () => {
+  const payload = copyPayload('production-record');
+  const { plan } = dryRun(payload);
+  const record = readRecord(plan.ownedRecord);
+  assert.equal(record.hasBom, true, 'the builder writes a BOM');
+  const result = runProductionPass1(record);
+  assert.equal(result.header, true, 'the production pass must recognise the record header');
+  assert.equal(result.trailer, true, 'the production pass must recognise the trailer');
+  assert.equal(result.entries, plan.ownedFiles + plan.ownedDirs, 'every F/D entry must be counted');
+  assert.equal(result.problem, '', `the record build.mjs writes must pass the production pass 1: ${result.problem}`);
+});
+
+test('the production uninstaller refuses the record once its header line is gone', () => {
+  const payload = copyPayload('production-no-header');
+  const { plan } = dryRun(payload);
+  const record = readRecord(plan.ownedRecord);
+  const result = runProductionPass1(recordWithoutHeader(record));
+  assert.equal(result.entries > 0, true, 'the entries are still there: only the header was removed');
+  assert.equal(result.trailer, true, 'the trailer is still there');
+  assert.equal(result.header, false);
+  assert.match(result.problem, /固定头/, 'a record without its header must be refused');
+});
+
+test('the production uninstaller does not accept a header that only shows up after the entries', () => {
+  const payload = copyPayload('production-late-header');
+  const { plan } = dryRun(payload);
+  const record = readRecord(plan.ownedRecord);
+  const lines = record.text.split('\r\n');
+  const header = lines.find((line) => line.includes('EAC Qt installer ownership record'));
+  assert.notEqual(header, undefined, 'the record has a header line');
+  const rest = lines.filter((line) => line !== header);
+  const trailerAt = rest.indexOf('# end');
+  assert.notEqual(trailerAt, -1, 'the record has a trailer');
+  // The header still precedes the trailer, so only the "header before the entries" rule can
+  // refuse this record.
+  rest.splice(trailerAt, 0, header);
+  const result = runProductionPass1({ ...record, text: rest.join('\r\n') });
+  assert.equal(result.header, false, 'a header after the entries is not the record header');
+  assert.match(result.problem, /固定头/, 'the header has to come before the entries');
+});
