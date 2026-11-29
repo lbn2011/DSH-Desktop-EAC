@@ -1,0 +1,66 @@
+# t188 — verification run 2026-11-29T08:50:17Z
+# host: Linux 6.12.38+deb13-amd64 x86_64  node v26.13.1
+
+## node --check
+first-window-ab.mjs: OK
+first-window-ab.selfcheck.mjs: OK
+
+## probe --self-check
+self-check: all checks passed
+exit=0
+
+## node --test (under flock + CPU200%/4G scope)
+✔ the two arms differ in exactly one property: windowsHide (2.07612ms)
+✔ the spawn shape is the delivered launcher shape (0.473149ms)
+✔ changing the environment would break the single-variable claim (0.145171ms)
+✔ classification reads class name and owning pid, and keeps hidden windows (0.459577ms)
+✔ a window the child owns with an unknown class is still the Qt window (0.115431ms)
+✔ console hosts are pulled into the reported pid set (0.17015ms)
+✔ redaction removes local roots, user names, tokens and long hex (0.535664ms)
+✔ path redaction keeps values the probe itself supplied (0.095481ms)
+✔ the enumerator reports its absence instead of inventing evidence (0.390374ms)
+✔ a real child is spawned twice with identical options except windowsHide (1014.985556ms)
+✔ --require-enumerator fails loudly when nothing could be observed (996.231169ms)
+✔ a missing executable is reported, not spawned (35.010702ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2110.60014
+
+## probe --plan (no child started)
+{
+  "plan": {
+    "exe": "true",
+    "argvCount": 0,
+    "cwd": "/tmp",
+    "envKeys": [
+      "QT_PLUGIN_PATH"
+    ],
+    "arms": [
+      {
+        "label": "windowsHide:true",
+        "windowsHide": true,
+        "stdio": [
+          "pipe",
+          "pipe",
+          "pipe"
+        ]
+      },
+      {
+        "label": "windowsHide:false",
+        "windowsHide": false,
+        "stdio": [
+          "pipe",
+          "pipe",
+          "pipe"
+        ]
+      }
+    ],
+    "invariant": "arms differ only in windowsHide"
+  },
+  "schemaVersion": 1
+}
