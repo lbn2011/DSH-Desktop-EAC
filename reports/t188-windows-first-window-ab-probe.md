@@ -10,6 +10,10 @@
 
 本机**没有**可用的 Windows 执行环境（见 §1），因此 t188 交付的是**一个已经核查过、可以直接在授权 Windows 机器上跑的单变量 A/B 探针**，外加一条**本机实测的静态结论**：交付的 `dsh-qt-app.exe` 是 **PE `subsystem 3`（CONSOLE）**，所以 `windowsHide` 只决定它**有没有控制台**，不决定 Qt 主窗显不显示——这一点把 t187 的候选 A 拆成了两个可以分开检验的子命题，而探针正是用来分开它们的。**探针在 Windows 上跑出任何结果之前，本报告不对「首窗为什么不见」下任何结论。**
 
+> **t189 更正（2026-11-29）**：上面「所以 `windowsHide` 只决定它**有没有控制台**，不决定 Qt 主窗显不显示」**不成立，已撤回**。
+> Node v22.19.0 依赖的 libuv 1.51.0 `src/win/process.c`：`:1023` **无条件**设 `STARTF_USESHOWWINDOW`；`:1044-1048` 在 `HIDE`/`HIDE_GUI` 时把 `startup.wShowWindow` 设成 **`SW_HIDE`**（注释原文 *"Use SW_HIDE to avoid any potential process window"*）；`:1034-1041` 才是**有条件**的 `CREATE_NO_WINDOW`（无继承 stdio 时）。Node `src/process_wrap.cc:311-320` 把 `windowsHide:true` 映射为 `UV_PROCESS_WINDOWS_HIDE`，即**两条路都走**。Node 文档 `doc/api/child_process.md:206-207` 只提 console，是实现比文档宽，不能拿文档措辞当实现。
+> 因此 PE subsystem 3 只说明控制台那一半的形态，**推不出** GUI 窗口不受影响。详见 `reports/t189-windows-hide-semantics-audit.md` §1、§2。
+
 ---
 
 ## 1. 本机核查：为什么「未运行」不是省事，而是没有条件
@@ -46,6 +50,9 @@
 2. 不带该标志时，它**继承父进程已有的控制台**；只有当父进程自己也没有控制台时，Windows 才会**新开一个控制台窗口**（Win10+ 该窗口归 `conhost.exe`，不归子进程）。
 3. 因此 `windowsHide` 改变的是「子进程有没有控制台」；**Qt 主窗是应用自己创建的**，`windowsHide` 既不会创建它也不会销毁它。t187 候选 A 里「`SW_HIDE` 覆盖首次 `ShowWindow`」若成立，机制必须是**父进程 `STARTUPINFO.wShowWindow = SW_HIDE`**，而不是 `CREATE_NO_WINDOW` 本身——这两者在现场无法从进程表区分，**必须靠探针**。
 
+> **t189 更正**：本推论的前半句（「`windowsHide` 改变的是子进程有没有控制台」）**只覆盖了 libuv 的两处设置中的一处**，因此「`windowsHide` 既不会创建它也不会销毁它」这一否定**撤回**。libuv 1.51.0 `process.c:1044-1048` 在同一个 `UV_PROCESS_WINDOWS_HIDE` 下把 `startup.wShowWindow` 设为 `SW_HIDE`，而 Windows 会**忽略**进程首次 `ShowWindow` 的 `nCmdShow`、改用 `STARTUPINFO.wShowWindow`（`ShowWindow` 文档原文）；Qt 6.7.3 `QWindowsWindow::show_sys()`（`qwindowswindow.cpp:1867/1904`）传的是 `SW_SHOWNORMAL`。⇒ 主窗**被创建、但以隐藏状态显示**。
+> 本推论后半句「机制必须是父进程 `STARTUPINFO.wShowWindow = SW_HIDE`，而不是 `CREATE_NO_WINDOW` 本身」**正确，保留**。剩余的经验问题只有一个：该进程**第一次** `ShowWindow` 是否就是主窗那一次（见 t189 §2.2）。
+
 ### 2.2 单变量的准确位置
 
 | 侧 | 位置 | 内容 |
@@ -77,6 +84,8 @@
 判读所需的分类规则（`classifyWindows`）：
 
 - **Qt 主窗**：类名匹配 `^Qt[\w.]*QWindow`（`Qt652QWindowIcon` / `…QWindowToolSaveBits`），**或**窗口属于子进程本身而类名不在已知控制台类里（未来 Qt 改名不会被静默丢弃）。
+
+> **t189 更正**：规则本身照旧有效，但**后果必须一起读**：由于「或窗口属于子进程本身…」这条兜底，`qtMain` 的实际语义是「**子进程拥有的、非控制台类的窗口集合**」，不是「主窗」。已实测：`Qt652QWindowToolSaveBits`、`Qt652QWindowPopupSaveBits`、`Qt652QWindowToolTip`、`Qt652QWindowDrag`、`MSCTFIME UI`、`IME`、空类名**全部**落进 `qtMain`；类名以 `Qt…QWindow` 开头但属**别的进程**的窗口也会落进 `qtMain`（正则 `:74` 无 `$` 锚）；而后代进程里**没匹配上**的窗口被记成 `console`（`:209-211`）。判读时不得把「`qtMain` 非空」当作「主窗存在」。详见 t189 §3。
 - **Qt 辅助窗**：`Intermediate D3D Window`（Qt 的 D3D 合成辅助窗，不是主窗，单独归类避免误判）。
 - **控制台窗**：`ConsoleWindowClass` / `PseudoConsoleWindow` / `CASCADIA_HOSTING_WINDOW_CLASS`，**或**窗口属于 conhost / OpenConsole / Windows Terminal 进程。
 - **可见性从不作为过滤条件**：`visible:false` 的窗口照样记录——「窗口建了但没显示」正是候选 A 的预测。
@@ -88,6 +97,7 @@
 | A/B 结果 | 读法 |
 | --- | --- |
 | 两臂都有可见 Qt 主窗 | `windowsHide` 与「首窗不显示」**无关**；现场症状另有原因（回到日志/装配路径） |
+| ↑ **t189 更正：该行前置条件不足** | 本行只有在下述条件成立时才可读作「无关」：**恰好一个** 满足 `pid === childPid` ∧ `ownerPid === 0` ∧ 类名匹配 `^Qt\d*QWindowIcon$` 的窗口，且**它的** `visible === true`。原因：`classifyWindows` 的兜底分支（`first-window-ab.mjs:205-208`）会把子进程拥有的**任何**非控制台类窗口（`Qt…QWindowToolTip`/`…ToolSaveBits`/`MSCTFIME UI`/`IME`/空类名）记成 `qtMain`，一个可见的 tooltip 辅助窗就足以让本行触发。实测见 `reports/t189-evidence/classify-windows-audit.log.txt` 组 8。 |
 | `true` 臂只有隐藏 Qt 窗，`false` 臂有可见 Qt 窗 | 支持**候选 A**：隐藏启动确实压掉了首次显示 |
 | 两臂的 Qt 窗都**存在但 `visible:false`** | 支持**候选 A** 的更宽形式：窗口被创建、从未显示，且与 `windowsHide` 无强相关 |
 | 两臂都**没有任何** Qt 类窗口（子进程却活着） | 支持**候选 B**：窗口根本没创建；此时看该臂 `stderr.lines` |

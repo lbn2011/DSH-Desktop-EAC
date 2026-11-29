@@ -1,0 +1,45 @@
+t189 / classifyWindows audit against reports/t188-evidence/first-window-ab.mjs
+child pid=4242 console-host pid=5252
+
+## 1. Which Qt classes land in qtMain
+PASS 1.1 qtMain size (helpers included): expected=5 actual=5  # every child-owned non-console class falls through to qtMain at first-window-ab.mjs:205-208
+PASS 1.2 qtAux size: expected=0 actual=0
+     qtMain classes: Qt652QWindowIcon, Qt652QWindowToolSaveBits, Qt652QWindowPopupSaveBits, Qt652QWindowDrag, Qt652QWindowToolTip
+
+## 2. Unnamed / unexpected helper windows owned by the child
+PASS 2.1 qtMain size (all four counted as the Qt main window): expected=4 actual=4  # line 205-208 comment: "Owned by the child and not a console class"
+PASS 2.2 other size: expected=0 actual=0
+
+## 3. QT_MAIN_WINDOW_CLASS has no end anchor
+PASS 3.1 foreign process matched by /^Qt[\w.]*QWindow/i: expected=1 actual=1  # no "$" anchor at first-window-ab.mjs:74, so "Qt652QWindowIconExtra" from a non-child pid is the Qt main window
+PASS 3.2 foreign class that matches nothing is filed as a console window: expected=1 actual=1  # the final else at :209-211 labels every unmatched descendant window "console"
+
+## 4. Console arm hygiene
+PASS 4.1 relevantPids adds the child and every conhost-looking process in the snapshot: expected=[4242,5252] actual=[4242,5252]  # relevantPids (:174-179) filters by name only, not by parentage; the descendant filter lives in the PowerShell BFS
+PASS 4.2 console windows visible to the probe: expected=0 actual=0  # the pre-existing console window is dropped by keep.has(pid) at :196
+PASS 4.3 qtMain size: expected=1 actual=1
+
+## 5. Hidden vs visible are the same bucket
+PASS 5.1 hidden main window still lands in qtMain: expected=1 actual=1
+PASS 5.2 hidden main window visible flag: expected=false actual=false  # the visible flag survives; only a reader that checks it can tell the arms apart
+
+## 6. Arm hygiene (single variable)
+PASS 6.1 hide/show differ only in windowsHide: expected=true actual=true
+PASS 6.2 hide/omit differ only in windowsHide: expected=true actual=true
+PASS 6.3 omit arm has no windowsHide key: expected=false actual=false
+PASS 6.4 stdio is three pipes in every arm: expected=true actual=true
+PASS 6.5 a changed env breaks the single-variable claim: expected=false actual=false
+PASS 6.6 armSpawnOptions returns hide/show/omit: expected=["hide","omit","show"] actual=["hide","omit","show"]
+     arms: hide(windowsHide=true), show(windowsHide=false), omit(windowsHide=undefined)
+
+## 7. Constant tables
+PASS 7.1 console classes: expected=["ConsoleWindowClass","PseudoConsoleWindow","CASCADIA_HOSTING_WINDOW_CLASS"] actual=["ConsoleWindowClass","PseudoConsoleWindow","CASCADIA_HOSTING_WINDOW_CLASS"]
+PASS 7.2 aux classes (exact match only): expected=["Intermediate D3D Window"] actual=["Intermediate D3D Window"]  # Qt tool windows are NOT in this list; they fall into qtMain via the fallback
+PASS 7.3 "Intermediate D3D Window" classifies as aux: expected=1 actual=1
+
+## 8. What the t188 reading table would conclude
+PASS 8.1 an arm whose main window is hidden still has a "visible qtMain": expected=true actual=true  # the tooltip helper is visible, so row 1 of the reading table fires on a hidden main window
+PASS 8.2 both arms satisfy row 1 while the main window is hidden in one: expected=true actual=true
+PASS 8.3 the main window is only identifiable by class + owner + title: expected=1 actual=1  # the reading needs "exactly one child-owned, unowned, Qt...QWindowIcon window", not "qtMain is non-empty"
+
+RESULT all checks reproduced (44 lines)
