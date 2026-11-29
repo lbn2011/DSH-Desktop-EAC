@@ -1,0 +1,25 @@
+== app alive after 5 s ==
+yes
+== top-level windows (xwininfo -root -tree) ==
+
+xwininfo: Window id: 0x21f (the root window) (has no name)
+
+  Root window id: 0x21f (the root window) (has no name)
+  Parent window id: 0x0 (none)
+     3 children:
+     0x20000f "dsh-qt-app": ()  1x1+0+0  +0+0
+     0x20000d "dsh-qt-app": ("dsh-qt-app" "dsh-qt-app")  1280x800+0+0  +0+0
+     0x200005 "Qt Selection Owner for dsh-qt-app": ()  3x3+0+0  +0+0
+
+== map state of the app window (0x20000d) ==
+  Width: 1280
+  Height: 800
+  Map State: IsViewable
+  Override Redirect State: no
+== stdout (protocol frames the app emitted with no host at all) ==
+{"app":"dsh-qt-app/0.1.0","caps":["markdown.parse","markdown.render","code.highlight","theme.apply","theme.scale","settings.get","settings.set","settings.save","settings.all","composer.submit","ping"],"epoch":"363a2fd4-7ef7-401f-85a2-e7d3b3aceb56","kind":"hello","qt":"6.8.2","role":"qt","v":1}
+{"epoch":"363a2fd4-7ef7-401f-85a2-e7d3b3aceb56","kind":"evt","name":"transport.state","payload":{"state":"connecting"},"seq":0,"v":1}
+== stderr (first 3 lines) ==
+qrc:/qml/main.qml:375:5: QML WebFallbackPanel: Binding loop detected for property "webviewHost":
+qrc:/qml/main.qml:379:9
+qrc:/qml/main.qml:375:5: QML WebFallbackPanel: Binding loop detected for property "webviewHost":

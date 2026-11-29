@@ -1,0 +1,5 @@
+candidates: [{"path":"/tmp/t186plug/package/build/dsh-qt-app","source":"build"},{"path":"/tmp/t186plug/package/build/Release/dsh-qt-app","source":"build-release"}]
+resolveQtBinary -> null
+launchQtHost threw: QtLaunchError | Qt host binary not found; tried: /tmp/t186plug/package/build/dsh-qt-app, /tmp/t186plug/package/build/Release/dsh-qt-app | code = unavailable
+payload app actually lives at: /INSTALL/dsh-desktop/vendor/qt/windows-x64/app/dsh-qt-app.exe
+is that path among the candidates? false
