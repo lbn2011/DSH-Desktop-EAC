@@ -1,3 +1,7 @@
+REM t187: OPTIONAL. Not a required collection step -- this is a convenience for
+REM reproducing the shortcut command line in a VISIBLE console, so the launcher's
+REM plan/started/error lines (which nsExec::Exec discards on the shortcut path) are
+REM visible. The corrected report does not ask for this to be run.
 @echo off
 rem t186 — run the shortcut's own command line in a *visible* console.
 rem

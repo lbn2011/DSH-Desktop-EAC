@@ -1,24 +1,24 @@
 <#
-t186 — read-only state collector for the delivered Windows Qt shortcut.
+t186 (corrected in t187) — read-only state collector for the delivered Windows Qt
+shortcut. It only reads: it never writes into the install, never installs, never
+launches the app.
 
-Purpose: decide *where* the "shortcut starts, no first window" chain breaks, using
-only reads. It never writes, never installs, never launches the app.
-
-Run it on the machine with the installed candidate, ideally while the shortcut is
-"running but showing no window":
+Paths corrected in t187: the desktop user data directory is
+`%APPDATA%\Deepseek Harness EAC` (lib/desktop/platform.ts:89-93, overridable with
+`--user-data-dir`), NOT `%LOCALAPPDATA%` — the latter is the dpx product root
+(lib/desktop/environment.ts:130) and holds no desktop log.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File describe-shortcut-state.ps1
 
 Optional arguments:
-    -InstallDir "D:\EAC Qt"    install root (default: %ProgramFiles%\EAC Qt)
-    -LogTail    120            lines of the desktop kernel log to show
-
-If you want the output as a file to send on, redirect it yourself:
-    ... -File describe-shortcut-state.ps1 *> t186-state.txt
+    -InstallDir     "D:\EAC Qt"   install root (default: %ProgramFiles%\EAC Qt)
+    -UserDataDir    "D:\ud"       desktop user data dir (default: %APPDATA%\Deepseek Harness EAC)
+    -LogTail        120            lines of the desktop kernel log to show
 #>
 [CmdletBinding()]
 param(
   [string]$InstallDir = (Join-Path $env:ProgramFiles 'EAC Qt'),
+  [string]$UserDataDir = '',
   [int]$LogTail = 120
 )
 
@@ -44,7 +44,11 @@ function Show-Pinned([string]$label, [string]$path, [string]$expected) {
   Show $label ("{0} bytes  {1}  ({2})" -f $item.Length, $actual, $verdict)
 }
 
-$userData = Join-Path $env:LOCALAPPDATA 'Deepseek Harness EAC'
+# Desktop user data dir: --user-data-dir wins, else createDesktopPlatform().userDataDir()
+# = %APPDATA%\Deepseek Harness EAC on Windows (platform.ts:89-93). This is where
+# settings.json and logs\dsh-web.log live. %LOCALAPPDATA%\Deepseek Harness EAC is the
+# dpx product root (environment.ts:130) and is a different tree.
+$userData = if ($UserDataDir) { $UserDataDir } else { Join-Path $env:APPDATA 'Deepseek Harness EAC' }
 $dshHome  = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }
 $profileDir = Join-Path $dshHome 'profiles\web-desktop'
 $logsDir = Join-Path $userData 'logs'
@@ -55,6 +59,11 @@ Show 'script' 't186 read-only state collector (writes nothing)'
 Show 'when' (Get-Date).ToString('s')
 Show 'host' ("{0} {1}" -f $env:COMPUTERNAME, [System.Environment]::OSVersion.VersionString)
 Show 'user' ("{0}  (admin: {1})" -f $env:USERNAME, ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+
+Section 'user data root (where settings.json and the kernel log live)'
+Show 'user data dir' $userData
+Show '  default (no --user-data-dir)' (Join-Path $env:APPDATA 'Deepseek Harness EAC')
+Show '  dpx product root (different tree)' (Join-Path $env:LOCALAPPDATA 'Deepseek Harness EAC')
 
 Section 'install root'
 Show 'InstallDir' $InstallDir
@@ -112,10 +121,15 @@ if (-not $procs) {
     Show '  commandline' $p.CommandLine
   }
 }
-foreach ($p in (Get-Process -Name 'dsh-qt-app' -ErrorAction SilentlyContinue)) {
+$qtProcs = @(Get-Process -Name 'dsh-qt-app' -ErrorAction SilentlyContinue)
+Show 'dsh-qt-app process count' $qtProcs.Count
+foreach ($p in $qtProcs) {
   Show 'dsh-qt-app window' ("pid={0} MainWindowHandle={1} title='{2}' responding={3}" -f $p.Id, $p.MainWindowHandle, $p.MainWindowTitle, $p.Responding)
+  # MainWindowHandle counts only a *visible* top-level window that has a title. 0 means
+  # "nothing visible", which covers both "window created but hidden" and "never created";
+  # on its own it cannot tell those two apart.
   if ($p.MainWindowHandle -eq 0) {
-    Show '  interpretation' 'process alive with no top-level window: the window was never shown (or is hidden)'
+    Show '  interpretation' 'alive, no visible top-level window (hidden, or never created)'
   }
 }
 
@@ -155,7 +169,10 @@ if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {
   Show 'settings file' 'absent (no explicit Qt mode recorded)'
 }
 
-Section 'desktop kernel log'
+Section 'desktop kernel log (kernel streams only — the stub''s own output is not logged)'
+# boot-server.ts:183 opens <userDataDir>\logs\dsh-web.log in append mode and :321-322 copy
+# the kernel''s stdout/stderr into it. launcher.nsi:74 uses nsExec::Exec, which keeps nothing
+# of desktop-launch''s stdout — so plan/started/error lines never reach disk by design.
 Show 'log dir' $logsDir
 if (Test-Path -LiteralPath $logsDir -PathType Container) {
   Get-ChildItem -LiteralPath $logsDir -Force |
@@ -171,8 +188,19 @@ if (Test-Path -LiteralPath $webLog -PathType Leaf) {
 }
 
 Section 'how to read this'
-Write-Output '  * dsh-qt-app.exe absent from the process list  -> the bridge never spawned Qt (look for "failed to launch the Qt host"/"unavailable" in dsh-web.log)'
-Write-Output '  * dsh-qt-app.exe present, MainWindowHandle 0    -> Qt runs but no top-level window is shown (hidden start or platform-plugin failure in dsh-web.log)'
-Write-Output '  * no node.exe at all                            -> the kernel never started (payload/exit-code path: check the shortcut dialog and whether vc_redist is installed)'
-Write-Output '  * log tail shows "qt: ... no Qt platform plugin" -> qwindows.dll / QT_PLUGIN_PATH break'
-Write-Output '  * patch "appBinary resolves False" or patch MISSING -> the profile never got the Qt row (first-run seeding break)'
+Write-Output '  dsh-qt-app.exe present, MainWindowHandle 0'
+Write-Output '    -> Qt was spawned and is alive, but nothing is visible. Two candidates remain and'
+Write-Output '       this output cannot separate them: (A) the window was created and never shown'
+Write-Output '       (hidden start: nsExec hides the launcher and launcher.js:104-109 spawns Qt with'
+Write-Output '       windowsHide: true, so Windows may apply SW_HIDE to the first ShowWindow);'
+Write-Output '       (B) the window was never created (QML/graphics init stalled or failed).'
+Write-Output '  dsh-qt-app.exe absent'
+Write-Output '    -> the bridge never spawned Qt (dsh-web.log would carry "failed to launch the Qt'
+Write-Output '       host". This was ruled out by the field evidence in t187: four live Qt processes.)'
+Write-Output '  no node.exe at all -> the kernel never started (payload/exit-code path)'
+Write-Output '  a 0-byte or stale dsh-web.log proves only that this file received no bytes; it does'
+Write-Output '    NOT prove the kernel never ran (the log is append-only, and --user-data-dir can'
+Write-Output '    move it elsewhere).'
+Write-Output '  lines starting with "qt: " in the tail come from the plugin''s forwardStderr'
+Write-Output '    (launcher.js:144) and appear only if the kernel injected a logger. No "qt: " lines'
+Write-Output '    is therefore not evidence that Qt printed nothing.'

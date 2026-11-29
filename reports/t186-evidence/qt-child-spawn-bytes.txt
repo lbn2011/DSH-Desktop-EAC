@@ -1,0 +1,98 @@
+t187 — byte evidence for the Qt child spawn (delivered bytes only)
+
+source tarball: dsh-desktop/vendor/qt/windows-x64/plugin/deepseek-ai-dsh-qt-app-0.1.0.tgz
+  size:    656945 B
+  sha256:  0b9e78e547e9d50b18df7471ca2bd23014c66a3a0454d79131c612f697bc510a
+  lock says the same sha256 (qt-artifacts.lock.json, windows-x64-plugin)
+
+member: package/lib/host/launcher.js
+  size:    6440 B
+  sha256:  e280237dda8c116f660440f1227cf14dc61475c5da798a0ca54c86174fde81c6
+member: package/lib/host/bridge-service.js
+  size:    24161 B
+  sha256:  f4275f8323f9865f8d3283651664918bdd8f061113d06bb189535e83d166192d
+
+--- launcher.js:104-109 (the only spawn of the Qt process) ---
+     1	    const child = spawn(resolved.path, options.args ?? [], {
+     2	        cwd: options.cwd,
+     3	        env: { ...process.env, ...options.env },
+     4	        stdio: ['pipe', 'pipe', 'pipe'],
+     5	        windowsHide: true,
+     6	    });
+
+--- launcher.js:131-150 (stderr disposition: onStderr?.() + logger?.warn) ---
+     1	function forwardStderr(child, onStderr, logger) {
+     2	    const stderr = child.stderr;
+     3	    if (stderr === null)
+     4	        return;
+     5	    let buffered = '';
+     6	    stderr.on('data', (chunk) => {
+     7	        buffered += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+     8	        let index = buffered.indexOf('\n');
+     9	        while (index !== -1) {
+    10	            const line = buffered.slice(0, index).replace(/\r$/, '');
+    11	            buffered = buffered.slice(index + 1);
+    12	            if (line.length > 0) {
+    13	                onStderr?.(line);
+    14	                logger?.warn('qt: %s', line);
+    15	            }
+    16	            index = buffered.indexOf('\n');
+    17	        }
+    18	        // Keep a runaway unterminated line from growing without bound.
+    19	        if (buffered.length > 8 * 1024)
+    20	            buffered = buffered.slice(-1024);
+
+--- launcher.js:84-99 (resolution: binaryPath > DSH_QT_APP_BINARY > build/...) ---
+     1	    const named = options.binaryPath !== undefined && options.binaryPath !== ''
+     2	        ? options.binaryPath
+     3	        : env[QT_APP_BINARY_ENV] !== undefined && env[QT_APP_BINARY_ENV] !== ''
+     4	            ? env[QT_APP_BINARY_ENV]
+     5	            : undefined;
+     6	    if (named !== undefined && !existsSync(named)) {
+     7	        throw new QtLaunchError(`Qt host binary not found at ${named}`);
+     8	    }
+     9	    const resolveOptions = {
+    10	        ...(options.binaryPath === undefined ? {} : { binaryPath: options.binaryPath }),
+    11	        ...(options.root === undefined ? {} : { root: options.root }),
+    12	        env,
+    13	    };
+    14	    const resolved = named === undefined ? resolveQtBinary(resolveOptions) : { path: named, source: options.binaryPath === undefined ? 'env' : 'explicit' };
+    15	    if (resolved === null) {
+    16	        const tried = discoverQtBinaries(resolveOptions)
+
+--- bridge-service.js:604-615 (launchOptions_: args only when config_.launchArgs is set) ---
+     1	    }
+     2	    launchOptions_() {
+     3	        const options = {
+     4	            ...(this.config_.binaryPath === undefined ? {} : { binaryPath: this.config_.binaryPath }),
+     5	            ...(this.config_.root === undefined ? {} : { root: this.config_.root }),
+     6	            ...(this.config_.launchEnv === undefined ? {} : { env: this.config_.launchEnv }),
+     7	            ...(this.config_.launchArgs === undefined ? {} : { args: this.config_.launchArgs }),
+     8	            ...(this.config_.maxInboundFrameBytes === undefined
+     9	                ? {}
+    10	                : { maxInboundFrameBytes: this.config_.maxInboundFrameBytes }),
+    11	        };
+    12	        if (this.config_.logger !== undefined) {
+
+--- bridge-service.js:183-199 (launch result / failure warning is logger-optional) ---
+     1	        }
+     2	        try {
+     3	            const launched = launchQtHost(this.launchOptions_());
+     4	            this.attach({
+     5	                transport: launched.transport,
+     6	                child: launched.child,
+     7	                ...(launched.pid === undefined ? {} : { pid: launched.pid }),
+     8	            });
+     9	            return launched;
+    10	        }
+    11	        catch (error) {
+    12	            const message = error instanceof Error ? error.message : String(error);
+    13	            this.lastError_ = message;
+    14	            this.setState_('unavailable');
+    15	            this.logger_?.warn('failed to launch the Qt host: %s', message);
+    16	            return null;
+    17	        }
+
+Note: the seeded managed block writes only autoLaunch / autoStartEventLoop / appBinary /
+napiPath / hostEnv (dsh-desktop/lib/desktop/qt-desktop.ts:419-427), so in the shipped
+assembly config_.launchArgs is absent and the Qt child gets an empty argv.
