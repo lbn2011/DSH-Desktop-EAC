@@ -22,6 +22,8 @@ import {
   PROBE_SCHEMA_VERSION,
   armSpawnOptions,
   classifyWindows,
+  mainWindowVerdict,
+  responsiveness,
   optionsDifferOnlyInWindowsHide,
   redactLine,
   redactPath,
@@ -75,9 +77,14 @@ test('classification reads class name and owning pid, and keeps hidden windows',
   assert.equal(groups.qtMain.some((w) => w.visible === false), true, 'a hidden Qt window must still be reported');
 });
 
-test('a window the child owns with an unknown class is still the Qt window', () => {
-  const groups = classifyWindows([{ hwnd: '7', pid: 42, className: 'SomeFutureClass', visible: false }], { childPid: 42 });
-  assert.deepEqual(groups.qtMain.map((w) => w.hwnd), ['7']);
+test('a window with an unknown class is recorded as unclassified, never as the main window', () => {
+  const groups = classifyWindows([{ hwnd: '7', pid: 42, className: 'SomeFutureClass', visible: false }], {
+    childPid: 42,
+    processes: [{ pid: 42, parentPid: 1, name: 'node.exe', depth: 1 }],
+  });
+  assert.deepEqual(groups.qtMain, [], 'an unknown class must not be promoted to the Qt main window');
+  assert.deepEqual(groups.unclassified.map((w) => w.hwnd), ['7']);
+  assert.equal(groups.unclassified[0].reason, 'unknown-class');
 });
 
 test('console hosts are pulled into the reported pid set', () => {
@@ -186,4 +193,130 @@ test('a missing executable is reported, not spawned', () => {
   });
   assert.equal(result.status, 4);
   assert.match(result.stderr, /executable not found/);
+});
+
+
+// ------------------------------------------------------------------ t190
+// The audit (reports/t189-windows-hide-semantics-audit.md §3) found that the
+// first classifier treated "any window the child owns that is not a console
+// class" as the Qt main window. These cases pin the corrected semantics: the
+// main window is one exact class, owned by no one, in the probed process tree.
+
+const TREE = [
+  { pid: 42, parentPid: 1, name: 'node.exe', depth: 1 },
+  { pid: 43, parentPid: 42, name: 'dsh.exe', depth: 2 },
+  { pid: 44, parentPid: 43, name: 'dsh-qt-app.exe', depth: 3 },
+];
+
+const mainWindow = (overrides = {}) => ({
+  hwnd: '10',
+  pid: 44,
+  className: 'Qt652QWindowIcon',
+  title: 'EAC Qt',
+  visible: true,
+  ownerPid: 0,
+  ...overrides,
+});
+
+test('a Qt tooltip is a helper window, not the main window', () => {
+  const windows = [mainWindow({ hwnd: '10', visible: false }), mainWindow({ hwnd: '11', className: 'Qt652QWindowToolTip' })];
+  const groups = classifyWindows(windows, { childPid: 42, processes: TREE });
+  assert.deepEqual(groups.qtMain.map((w) => w.hwnd), ['10']);
+  assert.deepEqual(groups.qtAux.map((w) => w.hwnd), ['11']);
+  const verdict = mainWindowVerdict(windows, { childPid: 42, processes: TREE });
+  assert.equal(verdict.state, 'hidden', 'a visible tooltip must not make the main window visible');
+  assert.equal(verdict.count, 1);
+});
+
+test('the save-bits, popup and drag helpers are helper windows too', () => {
+  const windows = [
+    mainWindow({ hwnd: '20', visible: false }),
+    mainWindow({ hwnd: '21', className: 'Qt652QWindowToolSaveBits' }),
+    mainWindow({ hwnd: '22', className: 'Qt652QWindowPopupSaveBits' }),
+    mainWindow({ hwnd: '23', className: 'Qt652QWindowDrag' }),
+  ];
+  const groups = classifyWindows(windows, { childPid: 42, processes: TREE });
+  assert.deepEqual(groups.qtMain.map((w) => w.hwnd), ['20']);
+  assert.deepEqual(groups.qtAux.map((w) => w.hwnd).sort(), ['21', '22', '23']);
+});
+
+test('IME and TSF windows are helper windows, not the main window', () => {
+  const windows = [mainWindow({ hwnd: '30', visible: false }), mainWindow({ hwnd: '31', className: 'MSCTFIME UI' }), mainWindow({ hwnd: '32', className: 'IME' })];
+  const groups = classifyWindows(windows, { childPid: 42, processes: TREE });
+  assert.deepEqual(groups.qtMain.map((w) => w.hwnd), ['30']);
+  assert.deepEqual(groups.qtAux.map((w) => w.hwnd).sort(), ['31', '32']);
+  assert.equal(mainWindowVerdict(windows, { childPid: 42, processes: TREE }).state, 'hidden');
+});
+
+test('a Qt-looking window owned by another process is unclassified, not the main window', () => {
+  const foreign = mainWindow({ hwnd: '40', pid: 999, processName: 'explorer.exe' });
+  const groups = classifyWindows([mainWindow({ hwnd: '41', visible: false }), foreign], { childPid: 42, processes: TREE });
+  assert.deepEqual(groups.qtMain.map((w) => w.hwnd), ['41']);
+  assert.deepEqual(groups.unclassified.map((w) => w.hwnd), ['40']);
+  assert.equal(groups.unclassified[0].reason, 'foreign-process');
+});
+
+test('the main window class is anchored: a longer Qt-ish class is not the main window', () => {
+  const longer = mainWindow({ hwnd: '50', className: 'Qt652QWindowIconExtra' });
+  const groups = classifyWindows([mainWindow({ hwnd: '51', visible: false }), longer], { childPid: 42, processes: TREE });
+  assert.deepEqual(groups.qtMain.map((w) => w.hwnd), ['51']);
+  assert.deepEqual(groups.qtAux.map((w) => w.hwnd), ['50']);
+});
+
+test('a main-class window that has an owner is not the top-level main window', () => {
+  const owned = mainWindow({ hwnd: '60', ownerPid: 44, ownerHandle: '61' });
+  const groups = classifyWindows([mainWindow({ hwnd: '61', visible: false }), owned], { childPid: 42, processes: TREE });
+  assert.deepEqual(groups.qtMain.map((w) => w.hwnd), ['61']);
+  assert.equal(groups.qtAux.some((w) => w.hwnd === '60'), true);
+});
+
+test('several main-window candidates are reported as uncertain, not as a verdict', () => {
+  const windows = [mainWindow({ hwnd: '70' }), mainWindow({ hwnd: '71' })];
+  const verdict = mainWindowVerdict(windows, { childPid: 42, processes: TREE });
+  assert.equal(verdict.state, 'uncertain');
+  assert.equal(verdict.count, 2);
+  assert.deepEqual(verdict.candidates.map((w) => w.hwnd), ['70', '71']);
+  assert.match(verdict.reason, /2 candidate/i);
+});
+
+test('no main window at all is absent, and a single hidden one is hidden', () => {
+  const onlyAux = [mainWindow({ hwnd: '80', className: 'Qt652QWindowToolTip' })];
+  assert.equal(mainWindowVerdict(onlyAux, { childPid: 42, processes: TREE }).state, 'absent');
+  const hidden = [mainWindow({ hwnd: '81', visible: false })];
+  assert.equal(mainWindowVerdict(hidden, { childPid: 42, processes: TREE }).state, 'hidden');
+  const shown = [mainWindow({ hwnd: '82', visible: true })];
+  assert.equal(mainWindowVerdict(shown, { childPid: 42, processes: TREE }).state, 'visible');
+});
+
+test('responsiveness is recorded separately and never claims the window painted', () => {
+  const healthy = responsiveness({ hung: false, responsive: true });
+  assert.deepEqual(healthy, { hung: false, responsive: true, painting: 'unknown' });
+  const frozen = responsiveness({ hung: true, responsive: false });
+  assert.deepEqual(frozen, { hung: true, responsive: false, painting: 'unknown' });
+  const unknown = responsiveness({});
+  assert.deepEqual(unknown, { hung: null, responsive: null, painting: 'unknown' });
+
+  const frozenWindow = mainWindow({ hwnd: '90', visible: true, hung: true, responsive: false });
+  const verdict = mainWindowVerdict([frozenWindow], { childPid: 42, processes: TREE });
+  assert.equal(verdict.state, 'visible', 'visibility and responsiveness are independent facts');
+  assert.deepEqual(verdict.candidates[0].responsiveness, { hung: true, responsive: false, painting: 'unknown' });
+});
+
+test('a window outside the probed process tree is never classified as Qt', () => {
+  const groups = classifyWindows([mainWindow({ hwnd: '95', pid: 777 })], { childPid: 42, processes: TREE });
+  assert.deepEqual(groups.qtMain, []);
+  assert.deepEqual(groups.unclassified.map((w) => w.hwnd), ['95']);
+});
+
+test('the enumerator emits responsiveness bits, and the probe records the verdict', () => {
+  const ps1 = readFileSync(join(HERE, 'enum-top-level-windows.ps1'), 'utf8');
+  assert.match(ps1, /IsHungAppWindow/);
+  assert.match(ps1, /SendMessageTimeout\(hWnd, 0x0000u/);
+  assert.match(ps1, /hung\s+= \[bool\]\$w\.Hung/);
+  assert.match(ps1, /responsive\s+= \[bool\]\$w\.Responsive/);
+  assert.match(ps1, /schemaVersion = 2/, 'the window record gained fields, so its schema version moved');
+
+  const probe = readFileSync(PROBE, 'utf8');
+  assert.match(probe, /mainWindowVerdict\(snapshot\.windows/, 'the sampling loop must record the verdict, not only the groups');
+  assert.match(probe, /unclassified: \[\]/, 'unclassified windows must reach the sample record');
 });

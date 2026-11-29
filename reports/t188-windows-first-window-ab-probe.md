@@ -81,28 +81,32 @@
 - CLI 在真正 spawn 之前再验一次：不满足就 `refusing to run: the two arms differ in more than windowsHide` 并 `exit 2`。
 - 自检里还有一条反向用例：只把环境改一个值，`optionsDifferOnlyInWindowsHide` 必须返回 `false`。
 
-判读所需的分类规则（`classifyWindows`）：
+判读所需的分类规则（t190 起的 `classifyWindows` / `mainWindowVerdict`）：
 
-- **Qt 主窗**：类名匹配 `^Qt[\w.]*QWindow`（`Qt652QWindowIcon` / `…QWindowToolSaveBits`），**或**窗口属于子进程本身而类名不在已知控制台类里（未来 Qt 改名不会被静默丢弃）。
-
-> **t189 更正**：规则本身照旧有效，但**后果必须一起读**：由于「或窗口属于子进程本身…」这条兜底，`qtMain` 的实际语义是「**子进程拥有的、非控制台类的窗口集合**」，不是「主窗」。已实测：`Qt652QWindowToolSaveBits`、`Qt652QWindowPopupSaveBits`、`Qt652QWindowToolTip`、`Qt652QWindowDrag`、`MSCTFIME UI`、`IME`、空类名**全部**落进 `qtMain`；类名以 `Qt…QWindow` 开头但属**别的进程**的窗口也会落进 `qtMain`（正则 `:74` 无 `$` 锚）；而后代进程里**没匹配上**的窗口被记成 `console`（`:209-211`）。判读时不得把「`qtMain` 非空」当作「主窗存在」。详见 t189 §3。
-- **Qt 辅助窗**：`Intermediate D3D Window`（Qt 的 D3D 合成辅助窗，不是主窗，单独归类避免误判）。
-- **控制台窗**：`ConsoleWindowClass` / `PseudoConsoleWindow` / `CASCADIA_HOSTING_WINDOW_CLASS`，**或**窗口属于 conhost / OpenConsole / Windows Terminal 进程。
+- **Qt 主窗（唯一判据，三条同时成立）**：类名**恰好**匹配 `^Qt\d*QWindowIcon$`（锚定，`Qt652QWindowIconExtra` 不算）；`ownerPid === 0`（顶层窗口没有 GW_OWNER）；窗口属于**被探测进程树内**的进程（枚举器只返回 root 与后代，故树内进程含 node 子进程、内核、Qt GUI 进程）。每条记录带 `role` 与 `reason`（`main-class`）。
+- **Qt 辅助窗**：其余以 `Qt…QWindow` 开头的类（tooltip、`ToolSaveBits`、`PopupSaveBits`、`Drag`、普通 popup）以及 `Intermediate D3D Window`、`MSCTFIME UI`、`IME`；reason 为 `helper-class`，主窗类但 `ownerPid !== 0` 的记 `owned-window`。
+- **控制台窗**：`ConsoleWindowClass` / `PseudoConsoleWindow` / `CASCADIA_HOSTING_WINDOW_CLASS`（reason `console-class`）。
+- **未分类（`unclassified`）**：进程树外的窗口（含「看起来像 Qt」的异进程窗口，reason `foreign-process`）与类名未知的树内窗口（reason `unknown-class`）。**不再有任何兜底把未知窗口提升为主窗，也不再把它记成控制台。**
 - **可见性从不作为过滤条件**：`visible:false` 的窗口照样记录——「窗口建了但没显示」正是候选 A 的预测。
+- **响应性与可见性正交**：每个窗口另记 `responsiveness = { hung, responsive, painting: 'unknown' }`（`IsHungAppWindow` + `WM_NULL` 往返，500 ms，`SMTO_ABORTIFHUNG`）。`painting` **恒为 `unknown`**：探针不做截屏比对，因此**不得**用 `responsive:true` 声称「已绘制」，也不得用 `hung:true` 推断「未绘制」——它只说明 GUI 线程是否在泵消息（t93-1 那种阻塞会让它变成 `false`）。
+
+> **t189 更正（历史）**：t188 的旧规则里有一条「窗口属于子进程本身而类名不在已知控制台类里 → 主窗」的兜底，使 `qtMain` 的实际语义变成「子进程拥有的非控制台类窗口集合」。已实测 `Qt652QWindowToolSaveBits`/`PopupSaveBits`/`ToolTip`/`Drag`/`MSCTFIME UI`/`IME`/空类名全部落进 `qtMain`，正则无 `$` 锚让异进程 `Qt652QWindowIconExtra` 也进得去。**该兜底已在 t190 删除**，上述旧行为不再成立；保留此注是为了让 t188 时代的记录仍可正确解读。
 
 ---
 
 ## 4. 判读表（跑完之后怎么读，先写死，避免事后找解释）
 
-| A/B 结果 | 读法 |
+| A/B 结果（按 `mainWindow.state` 读） | 读法 |
 | --- | --- |
-| 两臂都有可见 Qt 主窗 | `windowsHide` 与「首窗不显示」**无关**；现场症状另有原因（回到日志/装配路径） |
-| ↑ **t189 更正：该行前置条件不足** | 本行只有在下述条件成立时才可读作「无关」：**恰好一个** 满足 `pid === childPid` ∧ `ownerPid === 0` ∧ 类名匹配 `^Qt\d*QWindowIcon$` 的窗口，且**它的** `visible === true`。原因：`classifyWindows` 的兜底分支（`first-window-ab.mjs:205-208`）会把子进程拥有的**任何**非控制台类窗口（`Qt…QWindowToolTip`/`…ToolSaveBits`/`MSCTFIME UI`/`IME`/空类名）记成 `qtMain`，一个可见的 tooltip 辅助窗就足以让本行触发。实测见 `reports/t189-evidence/classify-windows-audit.log.txt` 组 8。 |
-| `true` 臂只有隐藏 Qt 窗，`false` 臂有可见 Qt 窗 | 支持**候选 A**：隐藏启动确实压掉了首次显示 |
-| 两臂的 Qt 窗都**存在但 `visible:false`** | 支持**候选 A** 的更宽形式：窗口被创建、从未显示，且与 `windowsHide` 无强相关 |
-| 两臂都**没有任何** Qt 类窗口（子进程却活着） | 支持**候选 B**：窗口根本没创建；此时看该臂 `stderr.lines` |
+| 两臂 `mainWindow.state` 都是 `visible` | 判据已收紧为「恰好一个 `^Qt\d*QWindowIcon$` ∧ `ownerPid===0` ∧ 树内进程」的窗口且它 `visible:true`，因此可以读作 `windowsHide` 与「首窗不显示」**无关**；现场症状另有原因（回到日志/装配路径） |
+| `true` 臂 `hidden`，`false` 臂 `visible` | 支持**候选 A**：隐藏启动压掉了首次显示（A2 的 STARTUPINFO 接管） |
+| 两臂都 `hidden` | 支持**候选 A** 的更宽形式：窗口被创建、从未显示，与 `windowsHide` 无强相关 |
+| 两臂都 `absent`（子进程却活着） | 支持**候选 B**：主窗根本没创建；此时看该臂 `stderr.lines`，并核对 `unclassified` 里是否有被排除的候选 |
+| 任一臂 `uncertain` | **不得下结论**：多于一个窗口满足主窗判据，探针不替人挑一个；先按 `candidates[].pid/processName/rect` 人工确认哪一个是应用主窗（多屏、残留进程、旧实例都会造成这种局面） |
+| `unclassified` 里有 `^Qt\d*QWindowIcon$` 但 `foreign-process` | 该 Qt 窗口不属于本次探测的进程树：可能是残留实例或另一个 DSH；先清场再复跑，不要当成本次结果 |
+| 可见但 `responsiveness.hung === true` | 窗口存在且可见、GUI 线程不泵消息：属「窗口在但不响应」的第三态，**不等于**「已绘制」，也不等于「未绘制」；记录为独立事实，不得写进主窗判读 |
 | `false` 臂出现控制台窗、`true` 臂没有 | 证实 §2.1 的子系统推论成立（说明探针确实改变了那一个变量），但**本身不解释** Qt 主窗 |
-| 两臂 `stderr` 都为空且无窗口 | 证据不足；先确认枚举器可用（`enumerator.available`），不要当结论 |
+| 两臂 `stderr` 都为空且 `mainWindow.state === 'absent'` | 证据不足；先确认枚举器可用（`enumerator.available`），不要当结论 |
 
 ---
 
@@ -181,3 +185,69 @@ PowerShell 枚举器的核查程度必须说清楚：本机没有 `pwsh`，所�
 - 没有启动、安装、卸载任何真实插件，没有启动任何服务，没有触碰用户数据目录。
 - 没有修改产品代码（`src/`、`lib/`、`qml/`、`installer/` 一个字节都没动），三个交付文件全在 `reports/t188-evidence/` 下新增。
 - 没有重打安装包、没有推送、没有新增对用户的采集要求。
+
+---
+
+## 10. t190 更正：主窗身份、未分类与响应性
+
+t189 审计（`reports/t189-windows-hide-semantics-audit.md` §3）指出本探针会把辅助窗当主窗、把未知窗口记成控制台、且没有任何「窗口在但不响应」的信号。本节记录据此做的修改与验证。**本机仍无 Windows，因此本节不产生任何 Windows 结论。**
+
+### 10.1 改了什么
+
+| 位置 | 变化 |
+| --- | --- |
+| `first-window-ab.mjs` 常量 | `QT_MAIN_WINDOW_CLASS` 由 `/^Qt[\w.]*QWindow/i` 收紧为 **`/^Qt\d*QWindowIcon$/i`** 并导出；新增 `QT_HELPER_WINDOW_CLASS = /^Qt[\w.]*QWindow/i`；`QT_AUX_WINDOW_CLASSES` 扩为 `['Intermediate D3D Window','MSCTFIME UI','IME']` |
+| `classifyWindows` | 返回 `{qtMain, qtAux, console, unclassified}`，每条窗口带 `role`/`reason`；**删除「树内非控制台类即主窗」兜底**；主窗另需 `ownerPid === 0`；进程树外的窗口记 `unclassified/foreign-process`，未知类名记 `unclassified/unknown-class`（不再记成 console） |
+| `relevantPids` | 收快照内**全部** pid（枚举器只返回 root 与后代），不再只收 childPid + 按名匹配的 conhost |
+| `mainWindowVerdict`（新增） | `{state: 'visible'\|'hidden'\|'absent'\|'uncertain', count, candidates, reason}`；**≥2 个候选一律 `uncertain`**，探针不替人挑一个 |
+| `responsiveness`（新增） | `{hung, responsive, painting:'unknown'}`；`painting` 恒为 `'unknown'` |
+| `compactWindow` | 增 `ownerPid`/`role`/`reason`/`responsiveness` |
+| 采样循环 | 每次采样写入 `verdict{state,count,reason}` 与 `unclassified` 桶；记录级新增 `mainWindow{firstState,lastState,states}`；`verdicts` 汇总增 `unclassifiedSeen`/`mainWindowFirstState`/`mainWindowLastState`/`mainWindowStates` |
+| `enum-top-level-windows.ps1` | 新增 `IsHungAppWindow` 与 `SendMessageTimeout(WM_NULL, SMTO_ABORTIFHUNG, 500 ms)`，每窗口输出 `hung`/`responsive`；`schemaVersion` 1→2 |
+| `PROBE_SCHEMA_VERSION` | 1→2（记录新增字段） |
+
+### 10.2 新增/改写的核查（先红后绿）
+
+先加断言后改实现：加断言时套件直接以 `SyntaxError: … does not provide an export named 'mainWindowVerdict'` 失败（红）；实现后 **23/23 pass**（绿）。覆盖的场景：
+
+- tooltip（`Qt652QWindowToolTip`）与 `ToolSaveBits`/`PopupSaveBits`/`Drag` 都进 `qtAux`，主窗判读仍是 `hidden`（一个可见 tooltip 不再能把主窗读成可见）；
+- `MSCTFIME UI`/`IME` 进 `qtAux`；
+- 异进程的 `Qt652QWindowIcon`（pid 不在树内）进 `unclassified/foreign-process`；
+- `Qt652QWindowIconExtra` 因锚定不匹配 → `qtAux`；
+- 主窗类但 `ownerPid !== 0` → `qtAux/owned-window`；
+- 两个主窗候选 → `uncertain`，`count === 2`；
+- 无候选 → `absent`；单候选隐藏 → `hidden`；单候选可见 → `visible`；
+- 可见且 `hung:true` 的窗口判读仍是 `visible`，其 `responsiveness` 独立记录且 `painting === 'unknown'`；
+- 树外窗口永不被归为 Qt；
+- 枚举器静态守卫：PS1 含 `IsHungAppWindow`/`SendMessageTimeout(hWnd, 0x0000u` 且输出 `hung`/`responsive`，`schemaVersion = 2`；探针采样循环确实调用 `mainWindowVerdict(snapshot.windows…)` 且样本含 `unclassified` 桶。
+
+同时改写了两条与新语义冲突的旧断言：`a window the child owns with an unknown class is still the Qt window` → 未知类名**必须**进 `unclassified`；探针内置 `--self-check` 的同类断言一并改成新语义并新增 `hidden`/`uncertain`/`painting` 三条。
+
+### 10.3 环境与命令（本机 Linux，实测）
+
+```
+# 语法
+node --check reports/t188-evidence/first-window-ab.mjs
+node --check reports/t188-evidence/first-window-ab.selfcheck.mjs
+
+# 内置自检
+node reports/t188-evidence/first-window-ab.mjs --self-check        # self-check: all checks passed, exit 0
+
+# 套件（非特权 + 共享锁 + CPU200%/4G）
+flock -w 900 /data/qt-phase3/logs/verify.lock \
+  systemd-run --scope -q -p CPUQuota=200% -p MemoryMax=4G \
+  setpriv --reuid=65534 --regid=65534 --clear-groups \
+  env TMPDIR=/dev/shm/t190-tmp HOME=/tmp \
+  node --test reports/t188-evidence/first-window-ab.selfcheck.mjs
+# → tests 23 / pass 23 / fail 0 / cancelled 0 / skipped 0
+```
+
+主机：Linux 6.12.38+deb13-amd64 x86_64，node v26.13.1；夹具为 `/dev/shm` 下 KB 级 tmp 目录。
+
+### 10.4 边界（这些**没有**被证明）
+
+- **没有 Windows 实机执行**：`enum-top-level-windows.ps1` 的新增 P/Invoke 与 `WM_NULL` 往返**只做过静态检查**，本机无 `powershell.exe`/`pwsh`，未编译未运行。`IsHungAppWindow` 与 `SendMessageTimeout` 的签名、`SMTO_ABORTIFHUNG=0x0002`、500 ms 超时都是按 Win32 文档写的，首次实机运行必须核对：窗口数为几十时单次枚举的耗时、跨进程 `WM_NULL` 在低权限下的返回（UIPI 可能让 `SendMessageTimeout` 失败 → `responsive:false` 但**并非**挂起）。
+- **`responsive:false` 的语义边界**：它只表示「超时内没有回 `WM_NULL`」，可能来自挂起、也可能来自权限/窗口销毁竞态；判读时须与 `hung` 一起看，两者都不得升级为「未绘制」。
+- **`uncertain` 的处置仍是人工**：探针只报告候选与原因，不排序、不挑选。
+- **未验证 Qt 6.7.3 之外版本的类名**：`^Qt\d*QWindowIcon$` 假定主窗类名恒为 `Qt<major>QWindowIcon`；若某版本改了后缀，表现为 `absent` + `unclassified/unknown-class`（不会误报成可见主窗），届时按记录调整判据。
+- **多屏/多进程场景**：同一 Qt 进程可能有多个 `QWindowIcon` 顶层窗（如启动画面 + 主窗），会被判 `uncertain`；这是刻意的保守选择。

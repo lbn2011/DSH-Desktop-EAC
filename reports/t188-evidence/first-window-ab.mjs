@@ -50,7 +50,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir, tmpdir } from 'node:os';
 
-export const PROBE_SCHEMA_VERSION = 1;
+export const PROBE_SCHEMA_VERSION = 2;
 
 /** The three pipes the delivered launcher opens. */
 export const STDIO = ['pipe', 'pipe', 'pipe'];
@@ -67,11 +67,25 @@ export const CONSOLE_WINDOW_CLASSES = [
   'CASCADIA_HOSTING_WINDOW_CLASS',
 ];
 
-/** Qt's own helper window for the D3D composition path; not the main window. */
-export const QT_AUX_WINDOW_CLASSES = ['Intermediate D3D Window'];
+/**
+ * Qt's top-level main window class is exactly `Qt<digits>QWindowIcon`; the
+ * digits are the Qt major version (`Qt652QWindowIcon`). The pattern is anchored
+ * on purpose: `Qt652QWindowIconExtra` is not the main window, and a looser
+ * prefix test let windows of unrelated processes in (t189 audit §3.2).
+ */
+export const QT_MAIN_WINDOW_CLASS = /^Qt\d*QWindowIcon$/i;
 
-/** Qt names its top-level windows Qt<version>QWindowIcon / ...QWindowToolSaveBits. */
-const QT_MAIN_WINDOW_CLASS = /^Qt[\w.]*QWindow/i;
+/**
+ * Qt helper windows that share the `Qt…QWindow` prefix but are never the main
+ * window: tooltips, tool/popup save-bits, the drag pixmap and plain popups.
+ */
+export const QT_HELPER_WINDOW_CLASS = /^Qt[\w.]*QWindow/i;
+
+/**
+ * Windows owned by the GUI stack or the input method that are not Qt windows at
+ * all but are easy to mistake for one when a probe only asks "is this ours?".
+ */
+export const QT_AUX_WINDOW_CLASSES = ['Intermediate D3D Window', 'MSCTFIME UI', 'IME'];
 
 const CONSOLE_HOST_PROCESS = /conhost|openconsole|windowsterminal/i;
 
@@ -174,6 +188,10 @@ export function defaultRoots({ cwd, exe } = {}) {
 export function relevantPids(snapshot, childPid) {
   const pids = new Set([Number(childPid)]);
   for (const entry of snapshot?.processes ?? []) {
+    // The enumerator already returns only the root and its descendants, so every
+    // process in the snapshot is part of the tree under test: a Qt window is
+    // owned by the GUI process, not by the node child the probe spawned.
+    pids.add(Number(entry.pid));
     if (CONSOLE_HOST_PROCESS.test(String(entry.name ?? ''))) pids.add(Number(entry.pid));
   }
   return pids;
@@ -185,32 +203,105 @@ function sameClass(className, candidates) {
 }
 
 /**
- * Sort one snapshot of top-level windows into "the Qt main window", "a Qt helper
- * window", "a console window" and "something else". Nothing is filtered out on
- * the basis of visibility: a hidden window is exactly what candidate A predicts.
+ * Sort one snapshot of top-level windows into the Qt main window, Qt helper
+ * windows, console windows and everything the probe cannot identify.
+ *
+ * The main window is one exact class (`Qt<digits>QWindowIcon`), owned by no one
+ * (a top-level window has no GW_OWNER) and owned by a process inside the probed
+ * tree. Anything else is recorded where it belongs instead of being promoted:
+ * helper classes to `qtAux`, unknown classes and windows of foreign processes to
+ * `unclassified`. Nothing is filtered out for being hidden: a hidden main window
+ * is exactly what candidate A predicts.
  */
-export function classifyWindows(windows, { childPid, pids = [] } = {}) {
-  const keep = new Set([Number(childPid), ...[...pids].map(Number)]);
-  const result = { qtMain: [], qtAux: [], console: [], other: [] };
+export function classifyWindows(windows, { childPid, pids = [], processes = [] } = {}) {
+  const child = Number(childPid);
+  const tree = new Set([child]);
+  for (const pid of pids ?? []) tree.add(Number(pid));
+  for (const proc of processes ?? []) tree.add(Number(proc.pid));
+
+  const result = { qtMain: [], qtAux: [], console: [], unclassified: [] };
+  const keep = (window, role, reason) => ({ ...window, role, reason });
+
   for (const window of windows ?? []) {
     const pid = Number(window.pid);
-    if (!keep.has(pid)) continue;
     const className = String(window.className ?? '');
+    const ownerPid = Number(window.ownerPid ?? 0);
+
     if (sameClass(className, CONSOLE_WINDOW_CLASSES)) {
-      result.console.push(window);
-    } else if (QT_MAIN_WINDOW_CLASS.test(className)) {
-      result.qtMain.push(window);
-    } else if (sameClass(className, QT_AUX_WINDOW_CLASSES)) {
-      result.qtAux.push(window);
-    } else if (pid === Number(childPid)) {
-      // Owned by the child and not a console class: the Qt window, with a class
-      // name this probe does not know. Recorded, not discarded.
-      result.qtMain.push(window);
-    } else {
-      result.console.push(window);
+      result.console.push(keep(window, 'console', 'console-class'));
+      continue;
     }
+    if (!tree.has(pid)) {
+      // A window of a process the probe never spawned, even if it looks like Qt.
+      result.unclassified.push(keep(window, 'unclassified', 'foreign-process'));
+      continue;
+    }
+    if (QT_MAIN_WINDOW_CLASS.test(className)) {
+      if (ownerPid === 0) result.qtMain.push(keep(window, 'qtMain', 'main-class'));
+      else result.qtAux.push(keep(window, 'qtAux', 'owned-window'));
+      continue;
+    }
+    if (QT_HELPER_WINDOW_CLASS.test(className) || sameClass(className, QT_AUX_WINDOW_CLASSES)) {
+      result.qtAux.push(keep(window, 'qtAux', 'helper-class'));
+      continue;
+    }
+    result.unclassified.push(keep(window, 'unclassified', 'unknown-class'));
   }
   return result;
+}
+
+/**
+ * Read the main window out of one snapshot, or say why there is no verdict.
+ *
+ * `uncertain` is a real answer: two windows that both satisfy the main-window
+ * predicate mean the probe cannot pick one, and a probe that picks one anyway
+ * invents evidence.
+ */
+export function mainWindowVerdict(windows, options = {}) {
+  const groups = classifyWindows(windows, options);
+  const candidates = groups.qtMain.map((window) => ({ ...window, responsiveness: responsiveness(window) }));
+  if (candidates.length === 0) {
+    return {
+      state: 'absent',
+      count: 0,
+      candidates: [],
+      reason: 'no window matches the Qt main-window predicate (class Qt<digits>QWindowIcon, no owner, in the probed tree)',
+    };
+  }
+  if (candidates.length > 1) {
+    return {
+      state: 'uncertain',
+      count: candidates.length,
+      candidates,
+      reason: `${candidates.length} candidates match the Qt main-window predicate; the probe does not pick one`,
+    };
+  }
+  const only = candidates[0];
+  return {
+    state: only.visible ? 'visible' : 'hidden',
+    count: 1,
+    candidates,
+    reason: only.visible
+      ? 'the single main-window candidate is visible'
+      : 'the single main-window candidate exists but is not visible',
+  };
+}
+
+/**
+ * Responsiveness, recorded next to the window but never folded into its state.
+ *
+ * `IsHungAppWindow` and a `WM_NULL` round trip say whether the GUI thread pumps
+ * messages. They say nothing about whether anything was painted: a frozen window
+ * (t93-1) and a window that painted once and stopped look identical to them, and
+ * a responsive window may still be blank. `painting` therefore stays 'unknown'
+ * unless a screenshot is compared, which this probe does not do.
+ */
+export function responsiveness(window = {}) {
+  return {
+    hung: typeof window.hung === 'boolean' ? window.hung : null,
+    responsive: typeof window.responsive === 'boolean' ? window.responsive : null,
+    painting: 'unknown',
+  };
 }
 
 function compactWindow(window, roots) {
@@ -221,6 +312,10 @@ function compactWindow(window, roots) {
     className: String(window.className ?? ''),
     title: redactLine(window.title ?? '', { roots }),
     visible: Boolean(window.visible),
+    ownerPid: Number(window.ownerPid ?? 0),
+    role: String(window.role ?? ''),
+    reason: String(window.reason ?? ''),
+    responsiveness: responsiveness(window),
     rect: window.rect ?? null,
   };
 }
@@ -323,7 +418,8 @@ export async function runArm({
     stdio: spawnOptions.stdio,
     observation: { holdMs, intervalMs, graceMs },
     samples: [],
-    firstSeen: { qtMain: null, qtAux: null, console: null },
+    firstSeen: { qtMain: null, qtAux: null, console: null, unclassified: null },
+    mainWindow: { firstState: null, lastState: null, states: [] },
     child: null,
     stdout: { bytes: 0, head: '' },
     stderr: { bytes: 0, lines: [], truncated: false },
@@ -391,9 +487,22 @@ export async function runArm({
       break;
     }
     const pids = relevantPids(snapshot, childPid);
-    const groups = classifyWindows(snapshot.windows, { childPid, pids });
-    const sample = { tMs, processes: snapshot.processes ?? [], qtMain: [], qtAux: [], console: [] };
-    for (const kind of ['qtMain', 'qtAux', 'console']) {
+    const processes = snapshot.processes ?? [];
+    const groups = classifyWindows(snapshot.windows, { childPid, pids, processes });
+    const verdict = mainWindowVerdict(snapshot.windows, { childPid, pids, processes });
+    if (!record.mainWindow.firstState) record.mainWindow.firstState = verdict.state;
+    record.mainWindow.lastState = verdict.state;
+    if (!record.mainWindow.states.includes(verdict.state)) record.mainWindow.states.push(verdict.state);
+    const sample = {
+      tMs,
+      processes,
+      verdict: { state: verdict.state, count: verdict.count, reason: verdict.reason },
+      qtMain: [],
+      qtAux: [],
+      console: [],
+      unclassified: [],
+    };
+    for (const kind of ['qtMain', 'qtAux', 'console', 'unclassified']) {
       for (const window of groups[kind]) {
         const compact = compactWindow(window, roots);
         sample[kind].push(compact);
@@ -543,13 +652,26 @@ function selfCheck() {
     { hwnd: '4', pid: 999, className: 'Progman', title: 'Program Manager', visible: true },
     { hwnd: '5', pid: 100, className: 'SomeFutureQtClass', title: 'x', visible: false },
   ];
-  const groups = classifyWindows(windows, { childPid: 100, pids: new Set([100, 200]) });
+  const tree = [
+    { pid: 100, parentPid: 1, name: 'node.exe', depth: 1 },
+    { pid: 101, parentPid: 100, name: 'dsh-qt-app.exe', depth: 2 },
+  ];
+  const groups = classifyWindows(windows, { childPid: 100, pids: new Set([100, 200]), processes: tree });
   check('qt main window classified', groups.qtMain.some((w) => w.hwnd === '1'));
   check('qt aux window classified', groups.qtAux.some((w) => w.hwnd === '2'));
   check('console window classified', groups.console.some((w) => w.hwnd === '3'));
-  check('foreign window dropped', ![...groups.qtMain, ...groups.qtAux, ...groups.console].some((w) => w.hwnd === '4'));
-  check('unknown class owned by child counts as qt main', groups.qtMain.some((w) => w.hwnd === '5'));
-  check('hidden window is not dropped', groups.qtMain.some((w) => w.hwnd === '5' && w.visible === false));
+  check('foreign window unclassified', groups.unclassified.some((w) => w.hwnd === '4' && w.reason === 'foreign-process'));
+  check('unknown class is unclassified, not qt main', groups.unclassified.some((w) => w.hwnd === '5' && w.reason === 'unknown-class'));
+  check('unknown class never reaches qtMain', !groups.qtMain.some((w) => w.hwnd === '5'));
+  check('hidden qt main window is not dropped', mainWindowVerdict([
+    { hwnd: '6', pid: 101, className: 'Qt652QWindowIcon', visible: false, ownerPid: 0 },
+    { hwnd: '7', pid: 101, className: 'Qt652QWindowToolTip', visible: true, ownerPid: 0 },
+  ], { childPid: 100, processes: tree }).state === 'hidden');
+  check('two main candidates are uncertain', mainWindowVerdict([
+    { hwnd: '8', pid: 101, className: 'Qt652QWindowIcon', visible: true, ownerPid: 0 },
+    { hwnd: '9', pid: 101, className: 'Qt652QWindowIcon', visible: true, ownerPid: 0 },
+  ], { childPid: 100, processes: tree }).state === 'uncertain');
+  check('responsiveness never claims paint', responsiveness({ hung: true, responsive: false }).painting === 'unknown');
 
   const redacted = redactLine('open /home/x/app/qml/main.qml failed token=abc123 deadbeefdeadbeefdeadbeefdeadbeef', { roots: ['/home/x'] });
   check('root redacted', redacted.includes('<path>') && !redacted.includes('/home/x'));
@@ -669,6 +791,10 @@ async function main(argv) {
       qtMainVisible: record.firstSeen.qtMain ? record.firstSeen.qtMain.visible : null,
       qtMainFirstSeenMs: record.firstSeen.qtMain ? record.firstSeen.qtMain.tMs : null,
       consoleSeen: Boolean(record.firstSeen.console),
+      unclassifiedSeen: Boolean(record.firstSeen.unclassified),
+      mainWindowFirstState: record.mainWindow.firstState,
+      mainWindowLastState: record.mainWindow.lastState,
+      mainWindowStates: record.mainWindow.states,
       exitCode: record.child?.exitCode ?? null,
       enumeratorAvailable: Boolean(record.enumerator?.available),
       enumeratorReason: record.enumerator?.available ? null : record.enumerator?.reason ?? null,

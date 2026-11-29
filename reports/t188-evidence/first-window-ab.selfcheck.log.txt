@@ -64,3 +64,57 @@ exit=0
   },
   "schemaVersion": 1
 }
+
+# ---------------------------------------------------------------------------
+# t190 — verification run 2026-11-29T09:09Z（分类语义修正后）
+# host: Linux 6.12.38+deb13-amd64 x86_64  node v26.13.1
+# 运行方式：flock /data/qt-phase3/logs/verify.lock + systemd-run CPUQuota=200% MemoryMax=4G
+#           + setpriv --reuid=65534 --regid=65534，TMPDIR=/dev/shm/t190-tmp
+# 与上面 t188 那次的差别：探针 schemaVersion 1→2；qtMain 语义收紧为
+#   「^Qt\d*QWindowIcon$ ∧ ownerPid===0 ∧ 树内进程」；新增 unclassified 桶、
+#   mainWindowVerdict（visible/hidden/absent/uncertain）与 responsiveness
+#   （hung/responsive/painting:'unknown'）。
+
+## node --check
+first-window-ab.mjs: OK
+first-window-ab.selfcheck.mjs: OK
+
+## probe --self-check
+self-check: all checks passed
+exit=0
+
+## node --test（23 例）
+✔ the two arms differ in exactly one property: windowsHide
+✔ the spawn shape is the delivered launcher shape
+✔ changing the environment would break the single-variable claim
+✔ classification reads class name and owning pid, and keeps hidden windows
+✔ a window with an unknown class is recorded as unclassified, never as the main window
+✔ console hosts are pulled into the reported pid set
+✔ redaction removes local roots, user names, tokens and long hex
+✔ path redaction keeps values the probe itself supplied
+✔ the enumerator reports its absence instead of inventing evidence
+✔ a real child is spawned twice with identical options except windowsHide
+✔ --require-enumerator fails loudly when nothing could be observed
+✔ a missing executable is reported, not spawned
+✔ a Qt tooltip is a helper window, not the main window
+✔ the save-bits, popup and drag helpers are helper windows too
+✔ IME and TSF windows are helper windows, not the main window
+✔ a Qt-looking window owned by another process is unclassified, not the main window
+✔ the main window class is anchored: a longer Qt-ish class is not the main window
+✔ a main-class window that has an owner is not the top-level main window
+✔ several main-window candidates are reported as uncertain, not as a verdict
+✔ no main window at all is absent, and a single hidden one is hidden
+✔ responsiveness is recorded separately and never claims the window painted
+✔ a window outside the probed process tree is never classified as Qt
+✔ the enumerator emits responsiveness bits, and the probe records the verdict
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+
+## 未做
+- 未在 Windows 上运行枚举器（本机无 powershell.exe/pwsh）：新增的
+  IsHungAppWindow / SendMessageTimeout(WM_NULL) 仅静态检查，未编译未执行。
+- 未截屏，故 painting 恒为 'unknown'：探针不声称「已绘制」。

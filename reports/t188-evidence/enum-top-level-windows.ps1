@@ -14,7 +14,10 @@ Output (single JSON object, UTF-8):
   { schemaVersion, generatedAt, rootPid, powershell, processes: [...], windows: [...] }
 
 Each window carries hwnd, owning pid, process name, class name, title, the
-IsWindowVisible bit, the screen rect and the owner window (GW_OWNER). Console
+IsWindowVisible bit, the screen rect, the owner window (GW_OWNER) and two
+responsiveness bits (IsHungAppWindow, WM_NULL round trip). Visibility and
+responsiveness are separate facts: a window can be visible and frozen, and
+neither bit says whether anything was painted. Console
 windows are owned by conhost.exe / Windows Terminal, not by the child, so the
 process list includes every descendant of -RootPid and the caller classifies.
 #>
@@ -44,6 +47,11 @@ public sealed class T188Window {
     public int Bottom;
     public long OwnerHandle;
     public uint OwnerPid;
+    // t190: responsiveness, recorded next to the window and never folded into
+    // its visibility. Hung is IsHungAppWindow; Responsive is a WM_NULL round
+    // trip with SMTO_ABORTIFHUNG. Neither one proves the window painted.
+    public bool Hung;
+    public bool Responsive;
 }
 
 public static class T188Native {
@@ -72,6 +80,15 @@ public static class T188Native {
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr GetWindow(IntPtr hWnd, uint command);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsHungAppWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
@@ -106,6 +123,13 @@ public static class T188Native {
                 GetWindowThreadProcessId(owner, out ownerPid);
                 item.OwnerPid = ownerPid;
             }
+            // WM_NULL (0x0000) with SMTO_ABORTIFHUNG (0x0002): a zero return
+            // means "no reply within the timeout", i.e. the GUI thread is not
+            // pumping messages. Read-only: WM_NULL has no side effect.
+            item.Hung = IsHungAppWindow(hWnd);
+            IntPtr reply;
+            IntPtr sent = SendMessageTimeout(hWnd, 0x0000u, IntPtr.Zero, IntPtr.Zero, 0x0002u, 500u, out reply);
+            item.Responsive = sent != IntPtr.Zero;
             found.Add(item);
             return true;
         }, IntPtr.Zero);
@@ -171,11 +195,13 @@ foreach ($w in [T188Native]::Enumerate()) {
     rect        = [ordered]@{ left = $w.Left; top = $w.Top; right = $w.Right; bottom = $w.Bottom }
     ownerHandle = [string]$w.OwnerHandle
     ownerPid    = [int]$w.OwnerPid
+    hung        = [bool]$w.Hung
+    responsive  = [bool]$w.Responsive
   }
 }
 
 $payload = [ordered]@{
-  schemaVersion = 1
+  schemaVersion = 2
   generatedAt   = (Get-Date).ToUniversalTime().ToString('o')
   rootPid       = [int]$RootPid
   powershell    = [string]$PSVersionTable.PSVersion
