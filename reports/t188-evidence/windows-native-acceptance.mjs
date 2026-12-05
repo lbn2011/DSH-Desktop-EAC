@@ -25,6 +25,89 @@ export function sourcePin(lock) {
   return { repository: p.appRepository, commit: p.appCommit };
 }
 
+// Public resource names from the locked app source 1991826503f066ed26ab514bb6464ac24e090f0b.
+// No caller-supplied path or message may cross this projection boundary.
+const PUBLIC_QML = new Set(`
+main.qml
+components/EmptyState.qml components/GeneratedNode.qml components/GeneratedView.qml
+components/MessageDelegate.qml components/SessionHeader.qml components/Theme.qml components/ToolChart.qml
+models/MessageModel.qml models/SessionModel.qml models/ToolCallModel.qml
+views/ChatView.qml views/MessageInput.qml views/SessionSidebar.qml views/SlotWebFallback.qml
+views/ToolCallRow.qml views/WebFallbackPanel.qml
+views/settings/AboutSettings.qml views/settings/ApiKeyField.qml views/settings/ColorPicker.qml
+views/settings/FormControl.qml views/settings/FormControlCheckBox.qml views/settings/FormControlColorPicker.qml
+views/settings/FormControlNumber.qml views/settings/FormControlSelect.qml views/settings/FormControlSlider.qml
+views/settings/FormControlTextInput.qml views/settings/GeneratedSlot.qml views/settings/LanguageForm.qml
+views/settings/MessagesForm.qml views/settings/ModelsForm.qml views/settings/PluginsBridge.qml
+views/settings/PluginsSettings.qml views/settings/SettingsBridge.qml views/settings/SettingsForm.qml
+views/settings/SettingsPanel.qml views/settings/SlotForms.qml views/settings/SlotHost.qml
+views/settings/ThemeForm.qml views/settings/ThemeSettings.qml
+markdown/Blockquote.qml markdown/CodeBlock.qml markdown/Emphasis.qml markdown/Heading.qml
+markdown/Link.qml markdown/List.qml markdown/ListItem.qml markdown/Markdown.qml markdown/MarkdownBase.qml
+markdown/MarkdownInline.qml markdown/Paragraph.qml markdown/Strong.qml markdown/Table.qml markdown/ThematicBreak.qml
+`.trim().split(/\s+/));
+const QT_MODULES = new Set([
+  'QtCore', 'QtQml', 'QtQml.Models', 'QtQml.WorkerScript', 'QtQuick', 'QtQuick.Window', 'QtQuick.Layouts',
+  'QtQuick.Controls', 'QtQuick.Controls.impl', 'QtQuick.Controls.Basic', 'QtQuick.Controls.Basic.impl',
+  'QtQuick.Controls.Fusion', 'QtQuick.Controls.Material', 'QtQuick.Controls.Universal', 'QtQuick.Templates',
+  'QtQuick.Dialogs', 'QtQuick.Effects', 'QtQuick.Shapes', 'QtQuick.LocalStorage', 'QtQuick.Particles',
+  'Qt5Compat.GraphicalEffects', 'QtGraphicalEffects', 'QtMultimedia', 'QtWebEngine', 'QtWebChannel',
+  'Qt.labs.platform', 'Qt.labs.settings',
+]);
+const STARTUP_CODES = [
+  ['qml-load-failed', /QQmlApplicationEngine failed to load component/],
+  ['qml-module-missing', /module "[^"\r\n]*" (?:version [0-9.]+ )?is not installed/],
+  ['qml-type-unavailable', /\bType [^\r\n]* is unavailable/],
+  ['qml-property-invalid', /Cannot assign to non-existent property|Invalid property assignment/],
+  ['qml-reference-error', /\bReferenceError:/],
+  ['qml-type-error', /\bTypeError:/],
+  ['qml-syntax-error', /\bSyntaxError:|Expected token/],
+  ['qt-platform-plugin', /Could not (?:find|load) the Qt platform plugin|no Qt platform plugin could be initialized/],
+  ['qt-graphics-failed', /Failed to (?:create|initialize) (?:RHI|graphics|OpenGL|D3D)|QRhi.*(?:failed|Failed)/],
+  ['qt-assertion', /\bASSERT(?: failure)?[: ]|Assertion[^\r\n]*failed/],
+  ['native-abort', /\baborted\b|\babort\(\)|\bterminate called\b|\bqFatal\b/],
+  ['qt-connect-failed', /QObject::connect:|No such signal|Cannot connect/],
+  ['selftest-output', /\[selftest\]/],
+];
+
+export function summarizeStartup(stderr) {
+  const input = Array.isArray(stderr?.lines) ? stderr.lines : null;
+  const head = input?.slice(0, 80) ?? [];
+  const lines = head.filter(line => typeof line === 'string').map(line => line.slice(0, 4096));
+  const text = lines.join('\n');
+  const qmlLocations = [];
+  const seenLocations = new Set();
+  let locationsTruncated = false;
+  const missingModules = new Set();
+  for (const line of lines) {
+    for (const match of line.matchAll(/(?:^|[\s(])qrc:\/qml\/([A-Za-z0-9_./-]+\.qml):([1-9]\d{0,5})(?::([1-9]\d{0,5}))?(?=[:\s)]|$)/g)) {
+      if (!PUBLIC_QML.has(match[1])) continue;
+      const location = { file: match[1], line: Number(match[2]), column: match[3] ? Number(match[3]) : null };
+      const key = `${location.file}:${location.line}:${location.column}`;
+      if (!seenLocations.has(key)) {
+        if (qmlLocations.length < 16) {
+          seenLocations.add(key); qmlLocations.push(location);
+        } else {
+          locationsTruncated = true;
+        }
+      }
+    }
+    for (const match of line.matchAll(/\bmodule "([^"\r\n]{1,80})" (?:version [0-9.]+ )?is not installed/g)) {
+      if (QT_MODULES.has(match[1])) missingModules.add(match[1]);
+    }
+  }
+  return {
+    captured: input !== null,
+    bytes: count(stderr?.bytes) ? stderr.bytes : null,
+    truncated: typeof stderr?.truncated === 'boolean' ? stderr.truncated : null,
+    projectionTruncated: locationsTruncated || (input?.length ?? 0) > 80 ||
+      head.some(line => typeof line !== 'string' || line.length > 4096),
+    codes: STARTUP_CODES.filter(([, pattern]) => pattern.test(text)).map(([code]) => code),
+    qmlLocations,
+    missingQtModules: [...QT_MODULES].filter(module => missingModules.has(module)),
+  };
+}
+
 export function summarizeNativeProbe(payload, provenance = {}) {
   if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) provenance = {};
   const validProvenance = isSha(provenance.sourceCommit) && isSha(provenance.eacCommit) &&
@@ -85,6 +168,9 @@ export function summarizeNativeProbe(payload, provenance = {}) {
       arm: a.windowsHide ? 'windowsHide:true' : 'windowsHide:false',
       exitCode: Number.isSafeInteger(a.child.exitCode) ? a.child.exitCode : null,
       killedAfterObservation: a.child.killed,
+      // The probe's lifetimeMs includes observation and cleanup, not exact native lifetime.
+      observationElapsedMs: a.child.lifetimeMs,
+      startupDiagnostics: summarizeStartup(a.stderr),
       enumeratorAvailable: a.enumerator?.available === true,
       samplesTruncated: a.samplesTruncated,
       samplesTaken: a.samples.length,

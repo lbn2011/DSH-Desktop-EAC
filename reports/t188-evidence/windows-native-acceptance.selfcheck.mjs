@@ -172,6 +172,96 @@ test('missing native schema and terminal state cannot establish completed sampli
   }
 });
 
+test('startup diagnostics project only fixed codes and public QML locations', async () => {
+  const { summarizeNativeProbe } = await implementation();
+  const payload = record();
+  payload.arms[0].stderr = { bytes: 321, truncated: false, lines: [
+    'QQmlApplicationEngine failed to load component',
+    `qrc:/qml/main.qml:41:7: Type SettingsPanel is unavailable ${PRIVATE}`,
+    'qrc:/qml/views/settings/SettingsPanel.qml:17:3: module "QtQuick.Controls.Basic" is not installed',
+    PRIVATE,
+  ] };
+  const summary = summarizeNativeProbe(payload, provenance);
+  const diagnostics = summary.arms[0].startupDiagnostics;
+  assert.equal(summary.acceptance, 'passed', 'diagnostics must not rewrite the sampling gate');
+  assert.equal(summary.arms[0].observationElapsedMs, 11000);
+  assert.equal(diagnostics.captured, true);
+  assert.equal(diagnostics.bytes, 321);
+  assert.equal(diagnostics.truncated, false);
+  assert.equal(diagnostics.projectionTruncated, false);
+  assert.ok(diagnostics.codes.includes('qml-load-failed'));
+  assert.ok(diagnostics.codes.includes('qml-module-missing'));
+  assert.ok(diagnostics.codes.includes('qml-type-unavailable'));
+  assert.deepEqual(diagnostics.qmlLocations, [
+    { file: 'main.qml', line: 41, column: 7 },
+    { file: 'views/settings/SettingsPanel.qml', line: 17, column: 3 },
+  ]);
+  assert.deepEqual(diagnostics.missingQtModules, ['QtQuick.Controls.Basic']);
+  assert.equal(JSON.stringify(summary).includes(PRIVATE), false);
+});
+
+test('unknown paths, modules and malformed metadata never cross the diagnostic boundary', async () => {
+  const { summarizeStartup } = await implementation();
+  const diagnostics = summarizeStartup({ bytes: PRIVATE, truncated: PRIVATE, lines: [
+    `qrc:/qml/${PRIVATE}/main.qml:12:2: private path`,
+    'qrc:/qml/views/settings/../../main.qml:1:2: traversal is not a public resource',
+    `file:///C:/${PRIVATE}/main.qml:11:4: local path`,
+    'qrc:/qml/main.qml:1234567:2: invalid source line',
+    `module "${PRIVATE}" is not installed`,
+  ] });
+  assert.equal(diagnostics.bytes, null);
+  assert.equal(diagnostics.truncated, null);
+  assert.deepEqual(diagnostics.qmlLocations, []);
+  assert.deepEqual(diagnostics.missingQtModules, []);
+  assert.equal(JSON.stringify(diagnostics).includes(PRIVATE), false);
+  for (const stderr of [undefined, null, {}, { lines: PRIVATE }]) {
+    const absent = summarizeStartup(stderr);
+    assert.equal(absent.captured, false);
+    assert.deepEqual(absent.codes, []);
+    assert.deepEqual(absent.qmlLocations, []);
+  }
+});
+
+test('startup projection bounds lines, line lengths and public location count', async () => {
+  const { summarizeStartup } = await implementation();
+  const diagnostics = summarizeStartup({ bytes: Infinity, truncated: false, lines: [
+    `${'x'.repeat(4096)}ReferenceError: ${PRIVATE}`,
+    ...Array.from({ length: 79 }, (_, index) => `qrc:/qml/main.qml:${index + 1}:1: ${PRIVATE}`),
+    `TypeError: ${PRIVATE}`,
+  ] });
+  assert.equal(diagnostics.projectionTruncated, true);
+  assert.equal(diagnostics.truncated, false, 'source and projection truncation are distinct');
+  assert.equal(diagnostics.bytes, null);
+  assert.equal(diagnostics.qmlLocations.length, 16);
+  assert.ok(!diagnostics.codes.includes('qml-reference-error'));
+  assert.ok(!diagnostics.codes.includes('qml-type-error'));
+  assert.equal(JSON.stringify(diagnostics).includes(PRIVATE), false);
+  assert.equal(summarizeStartup({ lines: [null, {}] }).projectionTruncated, true);
+  const shortLines = Array.from({ length: 17 }, (_, index) => `qrc:/qml/main.qml:${index + 1}:1: info`);
+  const locationsOnly = summarizeStartup({ lines: shortLines });
+  assert.equal(locationsOnly.qmlLocations.length, 16);
+  assert.equal(locationsOnly.projectionTruncated, true, 'location cap alone must report truncation');
+  const duplicateLocations = summarizeStartup({ lines: Array(17).fill(shortLines[0]) });
+  assert.equal(duplicateLocations.qmlLocations.length, 1);
+  assert.equal(duplicateLocations.projectionTruncated, false, 'duplicate locations discard no information');
+});
+
+test('startup diagnostics preserve spontaneous-exit and incomplete-enumeration failures', async () => {
+  const { summarizeNativeProbe } = await implementation();
+  for (const [mutate, reason] of [
+    [p => { p.arms[0].child.killed = false; p.arms[0].child.exitCode = 3; }, 'child-failed'],
+    [p => { p.arms[0].enumerator.available = false; }, 'incomplete-enumeration'],
+    [p => { p.arms[0].samplesTruncated = true; }, 'incomplete-enumeration'],
+  ]) {
+    const payload = record(); mutate(payload);
+    payload.arms[0].stderr = { lines: ['QQmlApplicationEngine failed to load component'] };
+    const summary = summarizeNativeProbe(payload, provenance);
+    assert.equal(summary.acceptance, 'failed');
+    assert.equal(summary.reason, reason);
+    assert.equal(JSON.stringify(summary).includes(PRIVATE), false);
+  }
+});
+
 // The actual helper CLI runs; only its external probe process is simulated.
 // This verifies the publication boundary, not Windows, Qt or Win32 behavior.
 test('CLI captures private raw streams, publishes safe data, and rejects stale records', async () => {

@@ -161,6 +161,62 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $runtime $relative) -PathType Container)) { throw 'qml-runtime-incomplete' }
           }
 
+      - name: Observe a known window on this desktop
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $controlSafe = [ordered]@{ schemaVersion = 1; kind = 'desktop-availability-control'; state = 'unavailable' }
+          $process = $null
+          $processStarted = $false
+          try {
+            $script = Join-Path $env:GITHUB_WORKSPACE 'reports/t188-evidence/desktop-availability-control.ps1'
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -ne 0) { throw 'desktop-control-syntax-invalid' }
+            $process = New-Object System.Diagnostics.Process
+            $process.StartInfo.FileName = 'powershell.exe'
+            $process.StartInfo.UseShellExecute = $false
+            $process.StartInfo.CreateNoWindow = $true
+            $process.StartInfo.WorkingDirectory = $env:GITHUB_WORKSPACE
+            $process.StartInfo.RedirectStandardOutput = $true
+            $process.StartInfo.RedirectStandardError = $true
+            foreach ($argument in @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-File', $script)) {
+              $process.StartInfo.ArgumentList.Add($argument)
+            }
+            $processStarted = $process.Start()
+            if (-not $processStarted) { throw 'desktop-control-start-failed' }
+            $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+            $stderrTask = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(20000)) {
+              try { $process.Kill($true); [void]$process.WaitForExit(2000) } catch { }
+              throw 'desktop-control-timeout'
+            }
+            if ($process.ExitCode -ne 0) { throw 'desktop-control-process-failed' }
+            if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($stdoutTask, $stderrTask), 2000)) { throw 'desktop-control-output-timeout' }
+            $control = $stdoutTask.GetAwaiter().GetResult() | ConvertFrom-Json
+            if ($control.schemaVersion -ne 1 -or $control.state -cnotin @('visible', 'hidden', 'absent', 'environment-indeterminate', 'unavailable')) { throw 'desktop-control-output-invalid' }
+            foreach ($field in @('userInteractive', 'interactiveWindowStation', 'defaultDesktop', 'windowCreated', 'exactWindowEnumerated', 'windowVisible')) {
+              $value = $control.$field
+              $controlSafe[$field] = if ($value -is [bool]) { $value } else { $null }
+            }
+            $controlSafe.state = $control.state
+          } catch { } finally {
+            if ($null -ne $process) {
+              try {
+                if ($processStarted -and -not $process.HasExited) { $process.Kill($true); [void]$process.WaitForExit(2000) }
+                $process.Dispose()
+              } catch { }
+            }
+          }
+          $json = $controlSafe | ConvertTo-Json -Compress
+          $directory = Join-Path $env:RUNNER_TEMP 'native-probe-raw'
+          New-Item -ItemType Directory -Force -Path $directory | Out-Null
+          Set-Content -LiteralPath (Join-Path $directory 'desktop-control.safe.json') -Value $json -Encoding utf8
+          Write-Host ('desktop-control=' + $json)
+          exit 0
+
       - name: Run actual PowerShell and Win32 A/B sampling
         timeout-minutes: 3
         env:
@@ -173,7 +229,13 @@ jobs:
           $raw = Join-Path $env:RUNNER_TEMP 'native-probe-raw'
           $safe = Join-Path $env:RUNNER_TEMP 'native-probe-safe'
           node reports/t188-evidence/windows-native-acceptance.mjs run --exe $exe --raw-dir $raw --safe-dir $safe --source-commit $env:SOURCE_COMMIT --eac-commit $env:EAC_COMMIT
-          if ($LASTEXITCODE -ne 0) { throw 'native-acceptance-failed' }
+          $probeCode = $LASTEXITCODE
+          $controlFile = Join-Path $raw 'desktop-control.safe.json'
+          if (Test-Path -LiteralPath $controlFile -PathType Leaf) {
+            $controlLine = (Get-Content -LiteralPath $controlFile -Raw).Trim()
+            Add-Content -LiteralPath (Join-Path $safe 'acceptance.log') -Value ('desktop-control=' + $controlLine) -Encoding utf8
+          }
+          if ($probeCode -ne 0) { throw 'native-acceptance-failed' }
 
       - name: Upload safe evidence only
         if: always()
