@@ -1,0 +1,231 @@
+diff --git a/reports/t188-evidence/windows-native-acceptance.mjs b/reports/t188-evidence/windows-native-acceptance.mjs
+index 68f2118..06046ff 100644
+--- a/reports/t188-evidence/windows-native-acceptance.mjs
++++ b/reports/t188-evidence/windows-native-acceptance.mjs
+@@ -25,6 +25,89 @@ export function sourcePin(lock) {
+   return { repository: p.appRepository, commit: p.appCommit };
+ }
+ 
++// Public resource names from the locked app source 1991826503f066ed26ab514bb6464ac24e090f0b.
++// No caller-supplied path or message may cross this projection boundary.
++const PUBLIC_QML = new Set(`
++main.qml
++components/EmptyState.qml components/GeneratedNode.qml components/GeneratedView.qml
++components/MessageDelegate.qml components/SessionHeader.qml components/Theme.qml components/ToolChart.qml
++models/MessageModel.qml models/SessionModel.qml models/ToolCallModel.qml
++views/ChatView.qml views/MessageInput.qml views/SessionSidebar.qml views/SlotWebFallback.qml
++views/ToolCallRow.qml views/WebFallbackPanel.qml
++views/settings/AboutSettings.qml views/settings/ApiKeyField.qml views/settings/ColorPicker.qml
++views/settings/FormControl.qml views/settings/FormControlCheckBox.qml views/settings/FormControlColorPicker.qml
++views/settings/FormControlNumber.qml views/settings/FormControlSelect.qml views/settings/FormControlSlider.qml
++views/settings/FormControlTextInput.qml views/settings/GeneratedSlot.qml views/settings/LanguageForm.qml
++views/settings/MessagesForm.qml views/settings/ModelsForm.qml views/settings/PluginsBridge.qml
++views/settings/PluginsSettings.qml views/settings/SettingsBridge.qml views/settings/SettingsForm.qml
++views/settings/SettingsPanel.qml views/settings/SlotForms.qml views/settings/SlotHost.qml
++views/settings/ThemeForm.qml views/settings/ThemeSettings.qml
++markdown/Blockquote.qml markdown/CodeBlock.qml markdown/Emphasis.qml markdown/Heading.qml
++markdown/Link.qml markdown/List.qml markdown/ListItem.qml markdown/Markdown.qml markdown/MarkdownBase.qml
++markdown/MarkdownInline.qml markdown/Paragraph.qml markdown/Strong.qml markdown/Table.qml markdown/ThematicBreak.qml
++`.trim().split(/\s+/));
++const QT_MODULES = new Set([
++  'QtCore', 'QtQml', 'QtQml.Models', 'QtQml.WorkerScript', 'QtQuick', 'QtQuick.Window', 'QtQuick.Layouts',
++  'QtQuick.Controls', 'QtQuick.Controls.impl', 'QtQuick.Controls.Basic', 'QtQuick.Controls.Basic.impl',
++  'QtQuick.Controls.Fusion', 'QtQuick.Controls.Material', 'QtQuick.Controls.Universal', 'QtQuick.Templates',
++  'QtQuick.Dialogs', 'QtQuick.Effects', 'QtQuick.Shapes', 'QtQuick.LocalStorage', 'QtQuick.Particles',
++  'Qt5Compat.GraphicalEffects', 'QtGraphicalEffects', 'QtMultimedia', 'QtWebEngine', 'QtWebChannel',
++  'Qt.labs.platform', 'Qt.labs.settings',
++]);
++const STARTUP_CODES = [
++  ['qml-load-failed', /QQmlApplicationEngine failed to load component/],
++  ['qml-module-missing', /module "[^"\r\n]*" (?:version [0-9.]+ )?is not installed/],
++  ['qml-type-unavailable', /\bType [^\r\n]* is unavailable/],
++  ['qml-property-invalid', /Cannot assign to non-existent property|Invalid property assignment/],
++  ['qml-reference-error', /\bReferenceError:/],
++  ['qml-type-error', /\bTypeError:/],
++  ['qml-syntax-error', /\bSyntaxError:|Expected token/],
++  ['qt-platform-plugin', /Could not (?:find|load) the Qt platform plugin|no Qt platform plugin could be initialized/],
++  ['qt-graphics-failed', /Failed to (?:create|initialize) (?:RHI|graphics|OpenGL|D3D)|QRhi.*(?:failed|Failed)/],
++  ['qt-assertion', /\bASSERT(?: failure)?[: ]|Assertion[^\r\n]*failed/],
++  ['native-abort', /\baborted\b|\babort\(\)|\bterminate called\b|\bqFatal\b/],
++  ['qt-connect-failed', /QObject::connect:|No such signal|Cannot connect/],
++  ['selftest-output', /\[selftest\]/],
++];
++
++export function summarizeStartup(stderr) {
++  const input = Array.isArray(stderr?.lines) ? stderr.lines : null;
++  const head = input?.slice(0, 80) ?? [];
++  const lines = head.filter(line => typeof line === 'string').map(line => line.slice(0, 4096));
++  const text = lines.join('\n');
++  const qmlLocations = [];
++  const seenLocations = new Set();
++  let locationsTruncated = false;
++  const missingModules = new Set();
++  for (const line of lines) {
++    for (const match of line.matchAll(/(?:^|[\s(])qrc:\/qml\/([A-Za-z0-9_./-]+\.qml):([1-9]\d{0,5})(?::([1-9]\d{0,5}))?(?=[:\s)]|$)/g)) {
++      if (!PUBLIC_QML.has(match[1])) continue;
++      const location = { file: match[1], line: Number(match[2]), column: match[3] ? Number(match[3]) : null };
++      const key = `${location.file}:${location.line}:${location.column}`;
++      if (!seenLocations.has(key)) {
++        if (qmlLocations.length < 16) {
++          seenLocations.add(key); qmlLocations.push(location);
++        } else {
++          locationsTruncated = true;
++        }
++      }
++    }
++    for (const match of line.matchAll(/\bmodule "([^"\r\n]{1,80})" (?:version [0-9.]+ )?is not installed/g)) {
++      if (QT_MODULES.has(match[1])) missingModules.add(match[1]);
++    }
++  }
++  return {
++    captured: input !== null,
++    bytes: count(stderr?.bytes) ? stderr.bytes : null,
++    truncated: typeof stderr?.truncated === 'boolean' ? stderr.truncated : null,
++    projectionTruncated: locationsTruncated || (input?.length ?? 0) > 80 ||
++      head.some(line => typeof line !== 'string' || line.length > 4096),
++    codes: STARTUP_CODES.filter(([, pattern]) => pattern.test(text)).map(([code]) => code),
++    qmlLocations,
++    missingQtModules: [...QT_MODULES].filter(module => missingModules.has(module)),
++  };
++}
++
+ export function summarizeNativeProbe(payload, provenance = {}) {
+   if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) provenance = {};
+   const validProvenance = isSha(provenance.sourceCommit) && isSha(provenance.eacCommit) &&
+@@ -85,6 +168,9 @@ export function summarizeNativeProbe(payload, provenance = {}) {
+       arm: a.windowsHide ? 'windowsHide:true' : 'windowsHide:false',
+       exitCode: Number.isSafeInteger(a.child.exitCode) ? a.child.exitCode : null,
+       killedAfterObservation: a.child.killed,
++      // The probe's lifetimeMs includes observation and cleanup, not exact native lifetime.
++      observationElapsedMs: a.child.lifetimeMs,
++      startupDiagnostics: summarizeStartup(a.stderr),
+       enumeratorAvailable: a.enumerator?.available === true,
+       samplesTruncated: a.samplesTruncated,
+       samplesTaken: a.samples.length,
+diff --git a/reports/t188-evidence/windows-native-acceptance.selfcheck.mjs b/reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
+index 85ca244..f6e462b 100644
+--- a/reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
++++ b/reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
+@@ -172,6 +172,96 @@ test('missing native schema and terminal state cannot establish completed sampli
+   }
+ });
+ 
++test('startup diagnostics project only fixed codes and public QML locations', async () => {
++  const { summarizeNativeProbe } = await implementation();
++  const payload = record();
++  payload.arms[0].stderr = { bytes: 321, truncated: false, lines: [
++    'QQmlApplicationEngine failed to load component',
++    `qrc:/qml/main.qml:41:7: Type SettingsPanel is unavailable ${PRIVATE}`,
++    'qrc:/qml/views/settings/SettingsPanel.qml:17:3: module "QtQuick.Controls.Basic" is not installed',
++    PRIVATE,
++  ] };
++  const summary = summarizeNativeProbe(payload, provenance);
++  const diagnostics = summary.arms[0].startupDiagnostics;
++  assert.equal(summary.acceptance, 'passed', 'diagnostics must not rewrite the sampling gate');
++  assert.equal(summary.arms[0].observationElapsedMs, 11000);
++  assert.equal(diagnostics.captured, true);
++  assert.equal(diagnostics.bytes, 321);
++  assert.equal(diagnostics.truncated, false);
++  assert.equal(diagnostics.projectionTruncated, false);
++  assert.ok(diagnostics.codes.includes('qml-load-failed'));
++  assert.ok(diagnostics.codes.includes('qml-module-missing'));
++  assert.ok(diagnostics.codes.includes('qml-type-unavailable'));
++  assert.deepEqual(diagnostics.qmlLocations, [
++    { file: 'main.qml', line: 41, column: 7 },
++    { file: 'views/settings/SettingsPanel.qml', line: 17, column: 3 },
++  ]);
++  assert.deepEqual(diagnostics.missingQtModules, ['QtQuick.Controls.Basic']);
++  assert.equal(JSON.stringify(summary).includes(PRIVATE), false);
++});
++
++test('unknown paths, modules and malformed metadata never cross the diagnostic boundary', async () => {
++  const { summarizeStartup } = await implementation();
++  const diagnostics = summarizeStartup({ bytes: PRIVATE, truncated: PRIVATE, lines: [
++    `qrc:/qml/${PRIVATE}/main.qml:12:2: private path`,
++    'qrc:/qml/views/settings/../../main.qml:1:2: traversal is not a public resource',
++    `file:///C:/${PRIVATE}/main.qml:11:4: local path`,
++    'qrc:/qml/main.qml:1234567:2: invalid source line',
++    `module "${PRIVATE}" is not installed`,
++  ] });
++  assert.equal(diagnostics.bytes, null);
++  assert.equal(diagnostics.truncated, null);
++  assert.deepEqual(diagnostics.qmlLocations, []);
++  assert.deepEqual(diagnostics.missingQtModules, []);
++  assert.equal(JSON.stringify(diagnostics).includes(PRIVATE), false);
++  for (const stderr of [undefined, null, {}, { lines: PRIVATE }]) {
++    const absent = summarizeStartup(stderr);
++    assert.equal(absent.captured, false);
++    assert.deepEqual(absent.codes, []);
++    assert.deepEqual(absent.qmlLocations, []);
++  }
++});
++
++test('startup projection bounds lines, line lengths and public location count', async () => {
++  const { summarizeStartup } = await implementation();
++  const diagnostics = summarizeStartup({ bytes: Infinity, truncated: false, lines: [
++    `${'x'.repeat(4096)}ReferenceError: ${PRIVATE}`,
++    ...Array.from({ length: 79 }, (_, index) => `qrc:/qml/main.qml:${index + 1}:1: ${PRIVATE}`),
++    `TypeError: ${PRIVATE}`,
++  ] });
++  assert.equal(diagnostics.projectionTruncated, true);
++  assert.equal(diagnostics.truncated, false, 'source and projection truncation are distinct');
++  assert.equal(diagnostics.bytes, null);
++  assert.equal(diagnostics.qmlLocations.length, 16);
++  assert.ok(!diagnostics.codes.includes('qml-reference-error'));
++  assert.ok(!diagnostics.codes.includes('qml-type-error'));
++  assert.equal(JSON.stringify(diagnostics).includes(PRIVATE), false);
++  assert.equal(summarizeStartup({ lines: [null, {}] }).projectionTruncated, true);
++  const shortLines = Array.from({ length: 17 }, (_, index) => `qrc:/qml/main.qml:${index + 1}:1: info`);
++  const locationsOnly = summarizeStartup({ lines: shortLines });
++  assert.equal(locationsOnly.qmlLocations.length, 16);
++  assert.equal(locationsOnly.projectionTruncated, true, 'location cap alone must report truncation');
++  const duplicateLocations = summarizeStartup({ lines: Array(17).fill(shortLines[0]) });
++  assert.equal(duplicateLocations.qmlLocations.length, 1);
++  assert.equal(duplicateLocations.projectionTruncated, false, 'duplicate locations discard no information');
++});
++
++test('startup diagnostics preserve spontaneous-exit and incomplete-enumeration failures', async () => {
++  const { summarizeNativeProbe } = await implementation();
++  for (const [mutate, reason] of [
++    [p => { p.arms[0].child.killed = false; p.arms[0].child.exitCode = 3; }, 'child-failed'],
++    [p => { p.arms[0].enumerator.available = false; }, 'incomplete-enumeration'],
++    [p => { p.arms[0].samplesTruncated = true; }, 'incomplete-enumeration'],
++  ]) {
++    const payload = record(); mutate(payload);
++    payload.arms[0].stderr = { lines: ['QQmlApplicationEngine failed to load component'] };
++    const summary = summarizeNativeProbe(payload, provenance);
++    assert.equal(summary.acceptance, 'failed');
++    assert.equal(summary.reason, reason);
++    assert.equal(JSON.stringify(summary).includes(PRIVATE), false);
++  }
++});
++
+ // The actual helper CLI runs; only its external probe process is simulated.
+ // This verifies the publication boundary, not Windows, Qt or Win32 behavior.
+ test('CLI captures private raw streams, publishes safe data, and rejects stale records', async () => {
+diff --git a/reports/t196-native-first-window-ci.md b/reports/t196-native-first-window-ci.md
+index 57a87cf..5fac81e 100644
+--- a/reports/t196-native-first-window-ci.md
++++ b/reports/t196-native-first-window-ci.md
+@@ -1,6 +1,6 @@
+ # t196 — Windows 原生首窗测试恢复
+ 
+-日期：2026-12-05（Asia/Shanghai）。状态：准备执行；尚无本轮 Windows 原生结论。
++日期：2026-12-05（Asia/Shanghai）。状态：执行中。Windows R0/R1 的前置失败已留证；R2 已通过自检、锁定源码构建与运行库部署，并实际执行 PowerShell/Win32 A/B 采样。两臂均未观测到严格匹配的 Qt 主窗，child 自行 exit `3`；基础设施记录为 `child-failed`，问题尚未修复。当前准备增加固定 allowlist 的安全启动诊断，继续定位退出原因。
+ 
+ ## 目标与操作范围
+ 
+@@ -44,7 +44,11 @@ GitHub 触发规则参考：[工作流事件](https://docs.github.com/en/actions
+ 
+ ## 本轮测试与结果
+ 
+-- 本地：独立子代理负责资源限额校验、现有定向检查及逐轮记录；执行记录见原任务中的 `reports/t196-first-window-resume-results.md`（完成后补齐引用和结果）。
+-- Windows：静态复核与发布范围检查通过后推送独立测试分支，与受限本地轮次并行。Windows 作业先执行相同探针自检，失败即停止后续构建；后续追加实际 commit、run URL、各步骤结果、失败原因及窗口状态，不预填通过。
++- 原任务本地复测：独立子代理完成资源硬限额校验，7/7 命令退出 0、55/55 测试通过；[正式记录及证据](<../../t194-probe-pid-r4/reports/t196-first-window-resume-results.md>)保留首次权限拒绝与成功重试的边界。这是 Linux/Node 26.13.1 自检，不能替代 Windows/Node 22 或原生窗口证据。
++- 新分支本地 R2：fixture URL 修正后，[正式记录](<t196-local-r2-results.md>)及唯一轮次证据确认七命令退出 0、55 tests / 55 pass / 0 fail / 0 skip，实际硬资源限额先于 Node 校验，源文件和工作区保护检查通过。代理仅在成功落盘后的报告收尾中断，恢复后补录，没有重复跑同字节测试。
++- [Windows 逐轮记录](<t196-native-ci/windows-rounds.md>)由独立复核代理根据真实 run/job JSON、日志和安全 artifact 维护。R0 `bbbe29a5ff4e84c21f3be1e07f40ee72ec0be35c` 在 Git 子模块映射清理时失败；R1 `3b852469f1dfbb698f30df26034db2e6b6d2923b` 修复检出后，在 fixture 的 Windows `--import` 路径上失败，两轮均未运行 Qt 首窗采样。
++- Windows R2 `5c532967e7764592c21bc7c274026df0107fcb71` 仅将两个自检 fixture 的 `--import` 参数转换为 `file:` URL。[实际 run](https://github.com/lbn2011/DSH-Desktop-EAC/actions/runs/47492508755) 已完成：Windows 自检为 55 tests / 53 pass / 0 fail / 2 个既有平台 skip（[完整 job 日志](<t196-native-ci/r2-full-job.log>)）；精确锁定 Qt 源构建和部署成功。实际采样两臂完整枚举、无截断，均无严格匹配的主窗、child exit `3` 且未被强杀。probe exit `0`、acceptance `child-failed`、workflow exit `1` 分开记录；[safe 摘要](<t196-native-ci/r2-safe/summary.json>)保留原字段。
++- 当前补充范围仅为安全摘要中的进程存活时长、固定错误分类及公开 QML 位置。A/B 采样、身份约束、通过条件、Qt 来源锁和产品代码保持原状；完成受限本地验证及独立复核后再进行 Windows 复测。现有结果没有证明 `windowsHide` 因果、绘制或原始安装包修复。
++- [独立静态复核](<t196-native-ci/static-review.md>)记录触发隔离、公开精确提交检出以及证据能力的边界；它没有代替 Windows 执行。
+ 
+ 未在本机执行 Qt 构建或依赖安装，未修改当前 GUI 服务。

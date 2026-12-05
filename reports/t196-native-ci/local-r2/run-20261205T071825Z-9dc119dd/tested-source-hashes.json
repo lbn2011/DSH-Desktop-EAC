@@ -1,0 +1,38 @@
+{
+  "capturedAt": "2026-12-05T07:18:26.185193+00:00",
+  "sourceHashes": {
+    "reports/t188-evidence/first-window-ab.mjs": {
+      "sha256": "4b843d38b3d41161abfb237b9192ec703d1108e62ea7671f2571490aef622ff7",
+      "bytes": 41274
+    },
+    "reports/t188-evidence/first-window-ab.selfcheck.mjs": {
+      "sha256": "4b792f5380a74d7042cb7de64a7883c4d4ad85b1f670b2040c1e7a050dff6507",
+      "bytes": 22440
+    },
+    "reports/t188-evidence/first-window-ab.review.selfcheck.mjs": {
+      "sha256": "6267e9d9ff27fd7b3beb882d4b071527f1485e7af4851837f5fc514be81d18a6",
+      "bytes": 8256
+    },
+    "reports/t188-evidence/windows-native-acceptance.mjs": {
+      "sha256": "4faab5d35f060130fa3692c55c6e41db834af2f91716cdded5305dab565c8c72",
+      "bytes": 10073
+    },
+    "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs": {
+      "sha256": "1419143f81bb8070b25fbd6b86521c6a8ff1a1dd93ec793d74975145e3481396",
+      "bytes": 12778
+    },
+    "reports/t188-evidence/enum-top-level-windows.ps1": {
+      "sha256": "bc60dbd877a8418bef73c47ed2dc776943610d82281b9c4977645f3f6e86c3e8",
+      "bytes": 9045
+    },
+    ".github/workflows/windows-native-probe.yml": {
+      "sha256": "d26d69803edfc57bad7549ae8d610f358baa410bc86013c658e5ab45300344cc",
+      "bytes": 8638
+    },
+    "dsh-desktop/scripts/qt-artifacts.lock.json": {
+      "sha256": "b6395029d912c4a3882b6757286168e1a84c4ed2e14d0e81ecf57d5855539dba",
+      "bytes": 6099
+    }
+  },
+  "verifiedAfterResourceProof": true
+}

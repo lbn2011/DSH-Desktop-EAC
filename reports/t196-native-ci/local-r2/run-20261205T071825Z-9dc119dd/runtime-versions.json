@@ -1,0 +1,10 @@
+{
+  "platform": "Linux-6.12.38+deb13-amd64-x86_64-with-glibc2.41",
+  "python": "3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]",
+  "node": {
+    "exitCode": 0,
+    "stdout": "v26.13.1\n",
+    "stderr": ""
+  },
+  "nodePath": "/usr/local/bin/node"
+}

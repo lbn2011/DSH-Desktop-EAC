@@ -1,0 +1,35 @@
+{
+  "capturedAt": "2026-12-05T07:52:18.094990+00:00",
+  "scope": "document-and-sealed-evidence validation only; no test rerun or current-source freeze assertion",
+  "status": "passed",
+  "checks": {
+    "sevenCommandsExitZero": true,
+    "suite59PassNoSkip": true,
+    "wrapperAndFinalExitZero": true,
+    "fifteenResourceChecksPassed": true,
+    "nineProtectionChecksPassed": true,
+    "original31FilesPreserved": true,
+    "eightSourceHashesDocumented": true,
+    "runnerHashDocumented": true,
+    "unitDocumented": true,
+    "headUnchangedDocumented": true
+  },
+  "documents": [
+    {
+      "path": "reports/t196-local-r3-results.md",
+      "sha256": "cbdc07763125711d5e58ac4d9f5cdf56bc3d6eeb71ee74efb1303f0e4b70ca4c",
+      "lines": 74,
+      "localLinks": 35,
+      "anchors": 0
+    },
+    {
+      "path": "reports/t196-native-ci/static-review.md",
+      "sha256": "378bf07e7c899bc7ee4e082848f18cdedf2633b05fb6f1e4af2fbdd87e326cf1",
+      "lines": 221,
+      "localLinks": 45,
+      "anchors": 0
+    }
+  ],
+  "totalLocalLinks": 80,
+  "errors": []
+}

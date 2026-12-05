@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "evidenceKind": "source-rebuild",
+  "acceptance": "failed",
+  "reason": "child-failed",
+  "sourceCommit": "1991826503f066ed26ab514bb6464ac24e090f0b",
+  "eacCommit": "2733592fac4b2785a6b04fe5f10a5b9cf7cba9fb",
+  "executableSha256": "d1e0c8329ca74d9ee5975de01a603adebca32357c66173074d198618e13baf81",
+  "qtVersion": "6.7.3",
+  "nodeVersion": "22.19.0",
+  "probeExitCode": 0,
+  "arms": [
+    {
+      "arm": "windowsHide:true",
+      "exitCode": 3,
+      "killedAfterObservation": false,
+      "observationElapsedMs": 10227,
+      "startupDiagnostics": {
+        "captured": true,
+        "bytes": 91,
+        "truncated": false,
+        "projectionTruncated": false,
+        "codes": [
+          "selftest-output"
+        ],
+        "qmlLocations": [],
+        "missingQtModules": []
+      },
+      "enumeratorAvailable": true,
+      "samplesTruncated": false,
+      "samplesTaken": 12,
+      "windowCount": 81,
+      "treeTruncated": false,
+      "enumeratorDepth": 6,
+      "maxClassCounts": {
+        "qtMain": 0,
+        "qtAux": 1,
+        "console": 1,
+        "unclassified": 79
+      },
+      "firstQtMainMs": null,
+      "mainWindowFirstState": "absent",
+      "mainWindowLastState": "absent"
+    },
+    {
+      "arm": "windowsHide:false",
+      "exitCode": 3,
+      "killedAfterObservation": false,
+      "observationElapsedMs": 10057,
+      "startupDiagnostics": {
+        "captured": true,
+        "bytes": 91,
+        "truncated": false,
+        "projectionTruncated": false,
+        "codes": [
+          "selftest-output"
+        ],
+        "qmlLocations": [],
+        "missingQtModules": []
+      },
+      "enumeratorAvailable": true,
+      "samplesTruncated": false,
+      "samplesTaken": 12,
+      "windowCount": 81,
+      "treeTruncated": false,
+      "enumeratorDepth": 6,
+      "maxClassCounts": {
+        "qtMain": 0,
+        "qtAux": 1,
+        "console": 1,
+        "unclassified": 79
+      },
+      "firstQtMainMs": null,
+      "mainWindowFirstState": "absent",
+      "mainWindowLastState": "absent"
+    }
+  ]
+}

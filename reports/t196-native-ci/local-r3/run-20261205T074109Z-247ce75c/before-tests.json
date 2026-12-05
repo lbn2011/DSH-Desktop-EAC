@@ -1,0 +1,356 @@
+{
+  "capturedAt": "2026-12-05T07:41:09.412912+00:00",
+  "head": "5c532967e7764592c21bc7c274026df0107fcb71",
+  "branch": "ci/first-window-native-20261205",
+  "indexSha256": "abfe32e2e5f83eeb89ac6574ee619a1691841b5e131d906f193863b8b91d1c9a",
+  "trackedDiffSha256": "97b87f9200a55570d4e192df86165224403efb5bd9df35b78290bd5b6ec9b9ba",
+  "stagedDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "statusExcludingT196": [
+    {
+      "status": " M",
+      "path": "reports/t188-evidence/windows-native-acceptance.mjs",
+      "previousPath": null
+    },
+    {
+      "status": " M",
+      "path": "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs",
+      "previousPath": null
+    },
+    {
+      "status": " M",
+      "path": "reports/t196-native-first-window-ci.md",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-local-r2-results.md",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/git-submodule-helper-v2.56.1.c",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/git-diff.patch",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/git-staged-diff.patch",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/git-status.txt",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/preflight.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/after-tests.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/before-tests.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/launch-result.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/launch.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/resource-proof.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/runtime-versions.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/test-results.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/tested-source-hashes.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/run-local-round.py",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/local-r2/runner-prepared.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r0-jobs.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r1-jobs-initial.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r1-run-initial.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r1-safe/summary.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r2-artifacts.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r2-jobs-final.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r2-jobs-initial.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r2-run-final.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r2-run-initial.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/r2-safe/summary.json",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/static-review.md",
+      "previousPath": null
+    },
+    {
+      "status": "??",
+      "path": "reports/t196-native-ci/windows-rounds.md",
+      "previousPath": null
+    }
+  ],
+  "originalFiles": {
+    "reports/t188-evidence/windows-native-acceptance.mjs": {
+      "kind": "file",
+      "sha256": "7bc3e97997ab6da32dacc38f43d641491f0b1f19dff7793502312bc276ee17dd",
+      "bytes": 15322
+    },
+    "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs": {
+      "kind": "file",
+      "sha256": "47760d72be2698b362570a5d730af4d89a127ae779163ec9c3a798f3a8aeac60",
+      "bytes": 17668
+    },
+    "reports/t196-native-first-window-ci.md": {
+      "kind": "file",
+      "sha256": "ab500499bcfeef66b681c7547a2421088a9be83bc9b1ea9db9f942b0bf667a30",
+      "bytes": 6976
+    },
+    "reports/t196-local-r2-results.md": {
+      "kind": "file",
+      "sha256": "168df98bbb6729e676ea46a353399d9c539ad80b82cbfc395da4c679911a6a06",
+      "bytes": 8345
+    },
+    "reports/t196-native-ci/git-submodule-helper-v2.56.1.c": {
+      "kind": "file",
+      "sha256": "8d9e93cd924f54a710c8a057239bc87e38225786af4ce8920c1ac9662df9d182",
+      "bytes": 109883
+    },
+    "reports/t196-native-ci/local-r2/git-diff.patch": {
+      "kind": "file",
+      "sha256": "9f9dcee722422407ea53c9cd1138839996211b81e5315c9fe2ceffa026422c4c",
+      "bytes": 2671
+    },
+    "reports/t196-native-ci/local-r2/git-staged-diff.patch": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "reports/t196-native-ci/local-r2/git-status.txt": {
+      "kind": "file",
+      "sha256": "b8e2a76298d190918b888e4314ff1e33385e820c67ae5bf0a245a65ea1873344",
+      "bytes": 684
+    },
+    "reports/t196-native-ci/local-r2/preflight.json": {
+      "kind": "file",
+      "sha256": "e2478de2130f7161acd9cf925051b1f349eb0714787a7dfc6951c58734afcd97",
+      "bytes": 5238
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/after-tests.json": {
+      "kind": "file",
+      "sha256": "88defbaf30b32250c38e955771a843ae8e6c8a4d2c159387e10d602d0154144f",
+      "bytes": 6158
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/before-tests.json": {
+      "kind": "file",
+      "sha256": "b45fd6302ac7ea520b261656e1067ff9912c7bccf8c2e3cc4e9e58c751813d36",
+      "bytes": 6158
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/launch-result.json": {
+      "kind": "file",
+      "sha256": "34f981cfe91fcea9a350620cc8c2b3b2b9b60b9af7a3502cc7305e17d2e7cfd4",
+      "bytes": 3081
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/launch.json": {
+      "kind": "file",
+      "sha256": "2c01363d119b3c324127fe242936da14cef5c6c76b9acf456fd94c09d91782f8",
+      "bytes": 1698
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/resource-proof.json": {
+      "kind": "file",
+      "sha256": "c04e8dacd551c970bf19c192a17231dc0ed487d221e7085c5d08d77c8066dc8c",
+      "bytes": 2000
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/runtime-versions.json": {
+      "kind": "file",
+      "sha256": "bae1587868df05f6e853cc88e8fabafe1b6fea222a5d06959ba48f425c5389d2",
+      "bytes": 251
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/test-results.json": {
+      "kind": "file",
+      "sha256": "36d92a913a763ae083291c147eac8c1681daca51b7c5e4511ccc9ca57dc0d1b6",
+      "bytes": 2618
+    },
+    "reports/t196-native-ci/local-r2/run-20261205T071825Z-9dc119dd/tested-source-hashes.json": {
+      "kind": "file",
+      "sha256": "e71de7b463be6220933b96736e6ef06f672de8b221f3e33fd89e0b60a6e631fe",
+      "bytes": 1483
+    },
+    "reports/t196-native-ci/local-r2/run-local-round.py": {
+      "kind": "file",
+      "sha256": "823405ba5ccb3e008f7f96268f74030646be01eda5bfe049e4af84fb122cc881",
+      "bytes": 14824
+    },
+    "reports/t196-native-ci/local-r2/runner-prepared.json": {
+      "kind": "file",
+      "sha256": "00fece6bdebb6d812290b873ba24b280c91a38b07aeb7aae915cecfbe86d8a86",
+      "bytes": 467
+    },
+    "reports/t196-native-ci/r0-jobs.json": {
+      "kind": "file",
+      "sha256": "d66c86568f2ec79fbb0e38274038a4d7d824029dc61e75ac69aead0b40975c21",
+      "bytes": 5351
+    },
+    "reports/t196-native-ci/r1-jobs-initial.json": {
+      "kind": "file",
+      "sha256": "a02b70d2f5f7d8388634beedb4eadcb74fc0f6a207abff132ff5862de44b617b",
+      "bytes": 5332
+    },
+    "reports/t196-native-ci/r1-run-initial.json": {
+      "kind": "file",
+      "sha256": "452e38bab00b70e863d60e5a1dfd6629482d4ff3d89953cdeabae1142a6fb869",
+      "bytes": 14047
+    },
+    "reports/t196-native-ci/r1-safe/summary.json": {
+      "kind": "file",
+      "sha256": "4940cd0bb669c07f633b47bdde95b833a5af80065a3c0f8217d0ec0735827a06",
+      "bytes": 150
+    },
+    "reports/t196-native-ci/r2-artifacts.json": {
+      "kind": "file",
+      "sha256": "610187ced3d858cb647ec3fa9328193e5095eee93d8af3f71157559694b41d78",
+      "bytes": 940
+    },
+    "reports/t196-native-ci/r2-jobs-final.json": {
+      "kind": "file",
+      "sha256": "ab67a6136d9bec43526c4ad15e3879c7bf5f0a6cd139aa37cdfb32b273bcb26a",
+      "bytes": 5873
+    },
+    "reports/t196-native-ci/r2-jobs-initial.json": {
+      "kind": "file",
+      "sha256": "0343142d5555bb64f24fd64fdb00d7fd9dc934dd010fb563ded3f8e612e4db4a",
+      "bytes": 5243
+    },
+    "reports/t196-native-ci/r2-run-final.json": {
+      "kind": "file",
+      "sha256": "8b398d250948839857c415797bc0c4ce13dac5ba777e92f899a7adbbaffa674d",
+      "bytes": 14023
+    },
+    "reports/t196-native-ci/r2-run-initial.json": {
+      "kind": "file",
+      "sha256": "fb8b0c9b72b9c62abfe28588310d96a8919a545e3e397f6c7c17a769d4475c72",
+      "bytes": 14020
+    },
+    "reports/t196-native-ci/r2-safe/summary.json": {
+      "kind": "file",
+      "sha256": "c42a48e414add1d3c39f93860fa23783477aa9530f973eb618dcae2957c71a44",
+      "bytes": 1447
+    },
+    "reports/t196-native-ci/static-review.md": {
+      "kind": "file",
+      "sha256": "4865d1cf038fc10ad33caef6d87d88f7c13ff4bdd3ca01f502b7a4294aa065ad",
+      "bytes": 24669
+    },
+    "reports/t196-native-ci/windows-rounds.md": {
+      "kind": "file",
+      "sha256": "941f4ca0876a79937a5958fb3f3509ce2ef17c10c827166bc3882f6e4076f7bb",
+      "bytes": 14863
+    }
+  },
+  "sourceHashes": {
+    "reports/t188-evidence/first-window-ab.mjs": {
+      "sha256": "4b843d38b3d41161abfb237b9192ec703d1108e62ea7671f2571490aef622ff7",
+      "bytes": 41274
+    },
+    "reports/t188-evidence/first-window-ab.selfcheck.mjs": {
+      "sha256": "4b792f5380a74d7042cb7de64a7883c4d4ad85b1f670b2040c1e7a050dff6507",
+      "bytes": 22440
+    },
+    "reports/t188-evidence/first-window-ab.review.selfcheck.mjs": {
+      "sha256": "6267e9d9ff27fd7b3beb882d4b071527f1485e7af4851837f5fc514be81d18a6",
+      "bytes": 8256
+    },
+    "reports/t188-evidence/windows-native-acceptance.mjs": {
+      "sha256": "7bc3e97997ab6da32dacc38f43d641491f0b1f19dff7793502312bc276ee17dd",
+      "bytes": 15322
+    },
+    "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs": {
+      "sha256": "47760d72be2698b362570a5d730af4d89a127ae779163ec9c3a798f3a8aeac60",
+      "bytes": 17668
+    },
+    "reports/t188-evidence/enum-top-level-windows.ps1": {
+      "sha256": "bc60dbd877a8418bef73c47ed2dc776943610d82281b9c4977645f3f6e86c3e8",
+      "bytes": 9045
+    },
+    ".github/workflows/windows-native-probe.yml": {
+      "sha256": "d26d69803edfc57bad7549ae8d610f358baa410bc86013c658e5ab45300344cc",
+      "bytes": 8638
+    },
+    "dsh-desktop/scripts/qt-artifacts.lock.json": {
+      "sha256": "b6395029d912c4a3882b6757286168e1a84c4ed2e14d0e81ecf57d5855539dba",
+      "bytes": 6099
+    }
+  }
+}

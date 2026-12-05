@@ -1,0 +1,4 @@
+evidence=source-rebuild
+acceptance=failed
+reason=native-stage-not-completed
+arms=0

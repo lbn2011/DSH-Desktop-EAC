@@ -1,0 +1,29 @@
+{
+  "kind": "t196 local R3 preparation; no test launched",
+  "capturedAt": "2026-12-05T07:38:35.899583+00:00",
+  "head": "5c532967e7764592c21bc7c274026df0107fcb71",
+  "root": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window",
+  "evidenceRoot": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window/reports/t196-native-ci/local-r3",
+  "runnerSource": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window/reports/t196-native-ci/local-r2/run-local-round.py",
+  "runnerSourceSha256": "823405ba5ccb3e008f7f96268f74030646be01eda5bfe049e4af84fb122cc881",
+  "runnerSha256": "615798cd09301ca07db6f9862b48e7cd512a9384af5d55c3aa57bea30abfde93",
+  "adaptations": [
+    "local-r2 -> local-r3 names only",
+    "verify exact cpu.max 50000 100000",
+    "inside-service nonblocking fcntl proves requested lock is held",
+    "strict HEAD/index/status/content preservation; no same-bytes-commit exception"
+  ],
+  "commandsUnchanged": true,
+  "testsStarted": false,
+  "staticFinding": {
+    "id": "R3-S1",
+    "severity": "medium",
+    "status": "reported-to-parent-awaiting-source-repair",
+    "problem": "17 distinct valid short QML locations produce only 16 locations with projectionTruncated=false"
+  },
+  "writeScope": [
+    "reports/t196-native-ci/local-r3/",
+    "reports/t196-local-r3-results.md",
+    "append own static-review.md after testing"
+  ]
+}

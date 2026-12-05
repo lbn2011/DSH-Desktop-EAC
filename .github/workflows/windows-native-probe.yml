@@ -1,0 +1,257 @@
+name: Windows native first-window probe
+
+on:
+  workflow_dispatch:
+  # Bootstrap this new workflow on the explicitly requested fork test branch.
+  # workflow_dispatch is unavailable until a workflow exists on the default branch.
+  push:
+    branches: ['ci/first-window-native-20261205']
+    paths:
+      - '.github/workflows/windows-native-probe.yml'
+      - 'reports/t188-evidence/**'
+      - 'dsh-desktop/scripts/qt-artifacts.lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-probe:
+    if: github.repository == 'lbn2011/DSH-Desktop-EAC'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      QT_QPA_PLATFORM: windows
+      QT_QUICK_BACKEND: software
+    steps:
+      # Initialize before checkout so even fetch/checkout failures have safe evidence.
+      # Raw native records are never placed in this directory.
+      - name: Initialize safe failure evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $safe = Join-Path $env:RUNNER_TEMP 'native-probe-safe'
+          New-Item -ItemType Directory -Force -Path $safe | Out-Null
+          @{
+            schemaVersion = 1
+            evidenceKind = 'source-rebuild'
+            acceptance = 'failed'
+            reason = 'native-stage-not-completed'
+            arms = @()
+          } | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $safe 'summary.json')
+          @('evidence=source-rebuild', 'acceptance=failed', 'reason=native-stage-not-completed', 'arms=0') |
+            Set-Content -Encoding utf8 (Join-Path $safe 'acceptance.log')
+
+      # This public-fork checkout intentionally performs no submodule traversal.
+      # actions/checkout auth cleanup enumerates every gitlink, including the
+      # historical .research gitlink that has no .gitmodules mapping.
+      - name: Checkout probe and source lock
+        env:
+          PROBE_REPOSITORY: ${{ github.repository }}
+          PROBE_COMMIT: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PROBE_REPOSITORY -cne 'lbn2011/DSH-Desktop-EAC') { throw 'probe-repository-mismatch' }
+          if ($env:PROBE_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'probe-commit-invalid' }
+          $remote = 'https://github.com/' + $env:PROBE_REPOSITORY + '.git'
+          git init .
+          if ($LASTEXITCODE -ne 0) { throw 'probe-checkout-init-failed' }
+          git -c gc.auto=0 -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 $remote $env:PROBE_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'probe-checkout-fetch-failed' }
+          git -c submodule.recurse=false -c advice.detachedHead=false checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'probe-checkout-failed' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:PROBE_COMMIT) { throw 'probe-checkout-mismatch' }
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+
+      - name: Check probe syntax and behavior
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(
+            'reports/t188-evidence/first-window-ab.mjs',
+            'reports/t188-evidence/first-window-ab.selfcheck.mjs',
+            'reports/t188-evidence/first-window-ab.review.selfcheck.mjs',
+            'reports/t188-evidence/windows-native-acceptance.mjs',
+            'reports/t188-evidence/windows-native-acceptance.selfcheck.mjs'
+          )
+          foreach ($file in $files) {
+            node --check $file
+            if ($LASTEXITCODE -ne 0) { throw 'probe-syntax-failed' }
+          }
+          node reports/t188-evidence/first-window-ab.mjs --self-check
+          if ($LASTEXITCODE -ne 0) { throw 'probe-self-check-failed' }
+          node --test --test-concurrency=1 reports/t188-evidence/first-window-ab.selfcheck.mjs reports/t188-evidence/first-window-ab.review.selfcheck.mjs reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'probe-tests-failed' }
+
+      - name: Read locked source identity
+        id: pin
+        run: |
+          node reports/t188-evidence/windows-native-acceptance.mjs pin --lock dsh-desktop/scripts/qt-artifacts.lock.json
+          if ($LASTEXITCODE -ne 0) { throw 'source-pin-failed' }
+
+      - name: Checkout exactly the locked Qt host source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pin.outputs.repository }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: native-source
+          persist-credentials: false
+
+      - name: Verify source checkout
+        env:
+          EXPECTED_COMMIT: ${{ steps.pin.outputs.commit }}
+        run: |
+          $actual = git -C native-source rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_COMMIT) { throw 'source-checkout-mismatch' }
+
+      - name: Install the pinned Qt SDK
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          host: windows
+          target: desktop
+          arch: win64_msvc2019_64
+          dir: ${{ runner.temp }}/native-probe-qt
+          cache: true
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build native Qt host only
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath $env:QT_ROOT_DIR -PathType Container)) { throw 'qt-sdk-missing' }
+          $source = Join-Path $env:GITHUB_WORKSPACE 'native-source'
+          $build = Join-Path $env:RUNNER_TEMP 'native-probe-build'
+          cmake -S $source -B $build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DDSH_QT_WEBENGINE=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'native-configure-failed' }
+          cmake --build $build --config Release --target dsh-qt-app --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'native-build-failed' }
+
+      - name: Deploy Qt and QML runtime for this runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:RUNNER_TEMP 'native-probe-runtime'
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+          $built = Join-Path $env:RUNNER_TEMP 'native-probe-build/Release/dsh-qt-app.exe'
+          $exe = Join-Path $runtime 'dsh-qt-app.exe'
+          Copy-Item -LiteralPath $built -Destination $exe
+          $deploy = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
+          $qml = Join-Path $env:GITHUB_WORKSPACE 'native-source/qml'
+          & $deploy --release --qmldir $qml --dir $runtime $exe
+          if ($LASTEXITCODE -ne 0) { throw 'qt-deployment-failed' }
+          foreach ($relative in @('dsh-qt-app.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Qml.dll', 'Qt6Quick.dll', 'platforms/qwindows.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $runtime $relative) -PathType Leaf)) { throw 'qt-runtime-incomplete' }
+          }
+          foreach ($relative in @('qml/QtQuick', 'qml/QtQuick/Controls', 'qml/QtQuick/Layouts')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $runtime $relative) -PathType Container)) { throw 'qml-runtime-incomplete' }
+          }
+
+      - name: Observe a known window on this desktop
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $controlSafe = [ordered]@{ schemaVersion = 1; kind = 'desktop-availability-control'; state = 'unavailable' }
+          $process = $null
+          $processStarted = $false
+          try {
+            $script = Join-Path $env:GITHUB_WORKSPACE 'reports/t188-evidence/desktop-availability-control.ps1'
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -ne 0) { throw 'desktop-control-syntax-invalid' }
+            $process = New-Object System.Diagnostics.Process
+            $process.StartInfo.FileName = 'powershell.exe'
+            $process.StartInfo.UseShellExecute = $false
+            $process.StartInfo.CreateNoWindow = $true
+            $process.StartInfo.WorkingDirectory = $env:GITHUB_WORKSPACE
+            $process.StartInfo.RedirectStandardOutput = $true
+            $process.StartInfo.RedirectStandardError = $true
+            foreach ($argument in @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-File', $script)) {
+              $process.StartInfo.ArgumentList.Add($argument)
+            }
+            $processStarted = $process.Start()
+            if (-not $processStarted) { throw 'desktop-control-start-failed' }
+            $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+            $stderrTask = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(20000)) {
+              try { $process.Kill($true); [void]$process.WaitForExit(2000) } catch { }
+              throw 'desktop-control-timeout'
+            }
+            if ($process.ExitCode -ne 0) { throw 'desktop-control-process-failed' }
+            if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($stdoutTask, $stderrTask), 2000)) { throw 'desktop-control-output-timeout' }
+            $control = $stdoutTask.GetAwaiter().GetResult() | ConvertFrom-Json
+            if ($control.schemaVersion -ne 1 -or $control.state -cnotin @('visible', 'hidden', 'absent', 'environment-indeterminate', 'unavailable')) { throw 'desktop-control-output-invalid' }
+            foreach ($field in @('userInteractive', 'interactiveWindowStation', 'defaultDesktop', 'windowCreated', 'exactWindowEnumerated', 'windowVisible')) {
+              $value = $control.$field
+              $controlSafe[$field] = if ($value -is [bool]) { $value } else { $null }
+            }
+            $controlSafe.state = $control.state
+          } catch { } finally {
+            if ($null -ne $process) {
+              try {
+                if ($processStarted -and -not $process.HasExited) { $process.Kill($true); [void]$process.WaitForExit(2000) }
+                $process.Dispose()
+              } catch { }
+            }
+          }
+          $json = $controlSafe | ConvertTo-Json -Compress
+          $directory = Join-Path $env:RUNNER_TEMP 'native-probe-raw'
+          New-Item -ItemType Directory -Force -Path $directory | Out-Null
+          Set-Content -LiteralPath (Join-Path $directory 'desktop-control.safe.json') -Value $json -Encoding utf8
+          Write-Host ('desktop-control=' + $json)
+          exit 0
+
+      - name: Run actual PowerShell and Win32 A/B sampling
+        timeout-minutes: 3
+        env:
+          SOURCE_COMMIT: ${{ steps.pin.outputs.commit }}
+          EAC_COMMIT: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Qt's entry selector tests presence, including an empty value. Compare
+          # the legacy clear with removal, exposing only this fixed boolean.
+          [Environment]::SetEnvironmentVariable('DSH_QT_HOST_SELFTEST', $null, 'Process')
+          node -e "console.log('legacy-selftest-key-present=' + Object.keys(process.env).some(key => key.toUpperCase() === 'DSH_QT_HOST_SELFTEST'))"
+          if ($LASTEXITCODE -ne 0) { throw 'native-entry-environment-audit-failed' }
+          Remove-Item -LiteralPath Env:DSH_QT_HOST_SELFTEST -ErrorAction SilentlyContinue
+          node -e "const present = Object.keys(process.env).some(key => key.toUpperCase() === 'DSH_QT_HOST_SELFTEST'); console.log('normal-selftest-key-present=' + present); if (present) process.exitCode = 1"
+          if ($LASTEXITCODE -ne 0) { throw 'native-entry-selftest-key-still-present' }
+          $exe = Join-Path $env:RUNNER_TEMP 'native-probe-runtime/dsh-qt-app.exe'
+          $raw = Join-Path $env:RUNNER_TEMP 'native-probe-raw'
+          $safe = Join-Path $env:RUNNER_TEMP 'native-probe-safe'
+          node reports/t188-evidence/windows-native-acceptance.mjs run --exe $exe --raw-dir $raw --safe-dir $safe --source-commit $env:SOURCE_COMMIT --eac-commit $env:EAC_COMMIT
+          $probeCode = $LASTEXITCODE
+          Add-Content -LiteralPath (Join-Path $safe 'acceptance.log') -Value 'entry-mode=normal; selftest-environment=absent' -Encoding utf8
+          $controlFile = Join-Path $raw 'desktop-control.safe.json'
+          if (Test-Path -LiteralPath $controlFile -PathType Leaf) {
+            $controlLine = (Get-Content -LiteralPath $controlFile -Raw).Trim()
+            Add-Content -LiteralPath (Join-Path $safe 'acceptance.log') -Value ('desktop-control=' + $controlLine) -Encoding utf8
+          }
+          if ($probeCode -ne 0) { throw 'native-acceptance-failed' }
+
+      - name: Upload safe evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/native-probe-safe/summary.json
+            ${{ runner.temp }}/native-probe-safe/acceptance.log
+          if-no-files-found: error
+          retention-days: 3

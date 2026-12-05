@@ -1,0 +1,89 @@
+native-probe	Checkout probe and source lock	﻿2026-12-05T06:49:47.5217363Z ##[group]Run actions/checkout@v4
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5218614Z with:
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5219269Z   persist-credentials: false
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5220076Z   repository: lbn2011/DSH-Desktop-EAC
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5227118Z   token: ***
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5227752Z   ssh-strict: true
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5228414Z   ssh-user: git
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5229051Z   clean: true
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5229726Z   sparse-checkout-cone-mode: true
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5230475Z   fetch-depth: 1
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5231112Z   fetch-tags: false
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5231753Z   show-progress: true
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5232402Z   lfs: false
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5233000Z   submodules: false
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5233668Z   set-safe-directory: true
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5234431Z   allow-unsafe-pr-checkout: false
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5235397Z env:
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5236027Z   QT_QPA_PLATFORM: windows
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5236762Z   QT_QUICK_BACKEND: software
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.5237467Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.6712102Z Syncing repository: lbn2011/DSH-Desktop-EAC
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.6714273Z ##[group]Getting Git version info
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.6715300Z Working directory is 'D:\a\DSH-Desktop-EAC\DSH-Desktop-EAC'
+native-probe	Checkout probe and source lock	2026-12-05T06:49:47.7613362Z [command]"C:\Program Files\Git\bin\git.exe" version
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0185854Z git version 2.56.1.windows.1
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0231288Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0249291Z Temporarily overriding HOME='D:\a\_temp\65b38857-157d-4ba8-a50c-1244aa31ffc3' before making global git config changes
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0251162Z Adding repository directory to the temporary git global config as a safe directory
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0260388Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory D:\a\DSH-Desktop-EAC\DSH-Desktop-EAC
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0859048Z Deleting the contents of 'D:\a\DSH-Desktop-EAC\DSH-Desktop-EAC'
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0865692Z ##[group]Initializing the repository
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.0875977Z [command]"C:\Program Files\Git\bin\git.exe" init D:\a\DSH-Desktop-EAC\DSH-Desktop-EAC
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.1986853Z Initialized empty Git repository in D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/.git/
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.2023323Z [command]"C:\Program Files\Git\bin\git.exe" remote add origin https://github.com/lbn2011/DSH-Desktop-EAC
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.2558689Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.2560071Z ##[group]Disabling automatic garbage collection
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.2566836Z [command]"C:\Program Files\Git\bin\git.exe" config --local gc.auto 0
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.2848557Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.2859868Z ##[group]Setting up auth
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.2861175Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+native-probe	Checkout probe and source lock	2026-12-05T06:49:48.3143557Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+native-probe	Checkout probe and source lock	2026-12-05T06:49:49.4994708Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+native-probe	Checkout probe and source lock	2026-12-05T06:49:49.5289203Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+native-probe	Checkout probe and source lock	2026-12-05T06:49:50.0099301Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+native-probe	Checkout probe and source lock	2026-12-05T06:49:50.0388304Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+native-probe	Checkout probe and source lock	2026-12-05T06:49:50.5196691Z [command]"C:\Program Files\Git\bin\git.exe" config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ***"
+native-probe	Checkout probe and source lock	2026-12-05T06:49:50.5497507Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:50.5498328Z ##[group]Fetching the repository
+native-probe	Checkout probe and source lock	2026-12-05T06:49:50.5510728Z [command]"C:\Program Files\Git\bin\git.exe" -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +bbbe29a5ff4e84c21f3be1e07f40ee72ec0be35c:refs/remotes/origin/ci/first-window-native-20261205
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.4728740Z From https://github.com/lbn2011/DSH-Desktop-EAC
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.4729810Z  * [new ref]         bbbe29a5ff4e84c21f3be1e07f40ee72ec0be35c -> origin/ci/first-window-native-20261205
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.4757557Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.4758224Z ##[group]Determining the checkout info
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.4760419Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.4770503Z [command]"C:\Program Files\Git\bin\git.exe" sparse-checkout disable
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.5210669Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all extensions.worktreeConfig
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.5513339Z ##[group]Checking out the ref
+native-probe	Checkout probe and source lock	2026-12-05T06:49:53.5522412Z [command]"C:\Program Files\Git\bin\git.exe" checkout --progress --force -B ci/first-window-native-20261205 refs/remotes/origin/ci/first-window-native-20261205
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.2915909Z Switched to a new branch 'ci/first-window-native-20261205'
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.2969411Z branch 'ci/first-window-native-20261205' set up to track 'origin/ci/first-window-native-20261205'.
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.3075148Z ##[endgroup]
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.3490717Z [command]"C:\Program Files\Git\bin\git.exe" log -1 --format=%H
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.3763276Z bbbe29a5ff4e84c21f3be1e07f40ee72ec0be35c
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.3794740Z ##[group]Removing auth
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.3802872Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.4085540Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.8671544Z ##[error]fatal: No url found for submodule path '.research/deepseek-harness' in .gitmodules
+native-probe	Checkout probe and source lock	2026-12-05T06:49:54.8727788Z ##[error]The process 'C:\Program Files\Git\bin\git.exe' failed with exit code 128
+native-probe	Upload safe evidence only	﻿2026-12-05T06:49:54.9101532Z ##[group]Run actions/upload-artifact@v4
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9101913Z with:
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9102138Z   name: windows-native-probe-47490928441-1
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9102648Z   path: D:\a\_temp/native-probe-safe/summary.json
+native-probe	Upload safe evidence only	D:\a\_temp/native-probe-safe/acceptance.log
+native-probe	Upload safe evidence only	
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9103124Z   if-no-files-found: error
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9103333Z   retention-days: 3
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9103517Z   compression-level: 6
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9103709Z   overwrite: false
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9103894Z   include-hidden-files: false
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9104098Z env:
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9104263Z   QT_QPA_PLATFORM: windows
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9104481Z   QT_QUICK_BACKEND: software
+native-probe	Upload safe evidence only	2026-12-05T06:49:54.9104685Z ##[endgroup]
+native-probe	Upload safe evidence only	2026-12-05T06:49:55.1164488Z (node:528) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+native-probe	Upload safe evidence only	2026-12-05T06:49:55.1165450Z (Use `node --trace-deprecation ...` to show where the warning was created)
+native-probe	Upload safe evidence only	2026-12-05T06:49:55.1196299Z Multiple search paths detected. Calculating the least common ancestor of all paths
+native-probe	Upload safe evidence only	2026-12-05T06:49:55.1200233Z The least common ancestor is D:\a\_temp\native-probe-safe. This will be the root directory of the artifact
+native-probe	Upload safe evidence only	2026-12-05T06:49:55.1203602Z ##[error]No files were found with the provided path: D:\a\_temp/native-probe-safe/summary.json
+native-probe	Upload safe evidence only	D:\a\_temp/native-probe-safe/acceptance.log. No artifacts will be uploaded.
