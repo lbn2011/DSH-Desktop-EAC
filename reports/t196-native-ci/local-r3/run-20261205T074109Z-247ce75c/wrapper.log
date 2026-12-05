@@ -1,0 +1,16 @@
+RESOURCE_PREFLIGHT_VERIFIED {"cpu.max": "50000 100000", "memory.max": "402653184", "memory.swap.max": "0", "pids.max": "64"}
+RUN node --check reports/t188-evidence/first-window-ab.mjs
+EXIT 0 01-command.log
+RUN node --check reports/t188-evidence/first-window-ab.selfcheck.mjs
+EXIT 0 02-command.log
+RUN node --check reports/t188-evidence/first-window-ab.review.selfcheck.mjs
+EXIT 0 03-command.log
+RUN node --check reports/t188-evidence/windows-native-acceptance.mjs
+EXIT 0 04-command.log
+RUN node --check reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
+EXIT 0 05-command.log
+RUN node reports/t188-evidence/first-window-ab.mjs --self-check
+EXIT 0 06-command.log
+RUN node --test --test-concurrency=1 reports/t188-evidence/first-window-ab.selfcheck.mjs reports/t188-evidence/first-window-ab.review.selfcheck.mjs reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
+EXIT 0 07-command.log
+ROUND_COMPLETED {"tests": 59, "suites": 0, "pass": 59, "fail": 0, "cancelled": 0, "skipped": 0, "todo": 0}

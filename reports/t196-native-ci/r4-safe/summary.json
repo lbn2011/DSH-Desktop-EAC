@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "evidenceKind": "source-rebuild",
+  "acceptance": "passed",
+  "reason": "complete-native-sampling",
+  "sourceCommit": "1991826503f066ed26ab514bb6464ac24e090f0b",
+  "eacCommit": "185323ea83d086c146f93d2fdc2a281ad77cfd07",
+  "executableSha256": "84ebdb094fc84b1bdb3992b9ca6d053093ca18e040fe3ade51bed6f6a502f4e6",
+  "qtVersion": "6.7.3",
+  "nodeVersion": "22.19.0",
+  "probeExitCode": 0,
+  "arms": [
+    {
+      "arm": "windowsHide:true",
+      "exitCode": 1,
+      "killedAfterObservation": true,
+      "observationElapsedMs": 10343,
+      "startupDiagnostics": {
+        "captured": true,
+        "bytes": 0,
+        "truncated": false,
+        "projectionTruncated": false,
+        "codes": [],
+        "qmlLocations": [],
+        "missingQtModules": []
+      },
+      "enumeratorAvailable": true,
+      "samplesTruncated": false,
+      "samplesTaken": 7,
+      "windowCount": 82,
+      "treeTruncated": false,
+      "enumeratorDepth": 6,
+      "maxClassCounts": {
+        "qtMain": 1,
+        "qtAux": 1,
+        "console": 1,
+        "unclassified": 79
+      },
+      "firstQtMainMs": 4953,
+      "mainWindowFirstState": "absent",
+      "mainWindowLastState": "hidden"
+    },
+    {
+      "arm": "windowsHide:false",
+      "exitCode": 1,
+      "killedAfterObservation": true,
+      "observationElapsedMs": 10544,
+      "startupDiagnostics": {
+        "captured": true,
+        "bytes": 0,
+        "truncated": false,
+        "projectionTruncated": false,
+        "codes": [],
+        "qmlLocations": [],
+        "missingQtModules": []
+      },
+      "enumeratorAvailable": true,
+      "samplesTruncated": false,
+      "samplesTaken": 11,
+      "windowCount": 83,
+      "treeTruncated": false,
+      "enumeratorDepth": 6,
+      "maxClassCounts": {
+        "qtMain": 1,
+        "qtAux": 2,
+        "console": 1,
+        "unclassified": 79
+      },
+      "firstQtMainMs": 1368,
+      "mainWindowFirstState": "absent",
+      "mainWindowLastState": "visible"
+    }
+  ]
+}

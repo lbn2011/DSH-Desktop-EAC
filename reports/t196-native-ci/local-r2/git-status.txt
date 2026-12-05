@@ -1,0 +1,15 @@
+## ci/first-window-native-20261205...eac-fork/ci/first-window-native-20261205
+ M reports/t196-native-first-window-ci.md
+?? reports/t196-native-ci/git-submodule-helper-v2.56.1.c
+?? reports/t196-native-ci/local-r2/
+?? reports/t196-native-ci/r0-jobs.json
+?? reports/t196-native-ci/r1-jobs-initial.json
+?? reports/t196-native-ci/r1-run-initial.json
+?? reports/t196-native-ci/r1-safe/
+?? reports/t196-native-ci/r2-artifacts.json
+?? reports/t196-native-ci/r2-jobs-final.json
+?? reports/t196-native-ci/r2-jobs-initial.json
+?? reports/t196-native-ci/r2-run-final.json
+?? reports/t196-native-ci/r2-run-initial.json
+?? reports/t196-native-ci/r2-safe/
+?? reports/t196-native-ci/static-review.md

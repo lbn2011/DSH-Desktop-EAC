@@ -1,0 +1,480 @@
+native-probe	Check probe syntax and behavior	﻿2026-12-05T06:59:33.8330372Z ##[group]Run $ErrorActionPreference = 'Stop'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8330855Z [36;1m$ErrorActionPreference = 'Stop'[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8331135Z [36;1m$files = @([0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8331396Z [36;1m  'reports/t188-evidence/first-window-ab.mjs',[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8331802Z [36;1m  'reports/t188-evidence/first-window-ab.selfcheck.mjs',[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8332285Z [36;1m  'reports/t188-evidence/first-window-ab.review.selfcheck.mjs',[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8333985Z [36;1m  'reports/t188-evidence/windows-native-acceptance.mjs',[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8334613Z [36;1m  'reports/t188-evidence/windows-native-acceptance.selfcheck.mjs'[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8335207Z [36;1m)[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8335404Z [36;1mforeach ($file in $files) {[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8335660Z [36;1m  node --check $file[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8335978Z [36;1m  if ($LASTEXITCODE -ne 0) { throw 'probe-syntax-failed' }[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8336302Z [36;1m}[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8336587Z [36;1mnode reports/t188-evidence/first-window-ab.mjs --self-check[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8337077Z [36;1mif ($LASTEXITCODE -ne 0) { throw 'probe-self-check-failed' }[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8338088Z [36;1mnode --test --test-concurrency=1 reports/t188-evidence/first-window-ab.selfcheck.mjs reports/t188-evidence/first-window-ab.review.selfcheck.mjs reports/t188-evidence/windows-native-acceptance.selfcheck.mjs[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8339061Z [36;1mif ($LASTEXITCODE -ne 0) { throw 'probe-tests-failed' }[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8381988Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8382354Z env:
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8382538Z   QT_QPA_PLATFORM: windows
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8382773Z   QT_QUICK_BACKEND: software
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:33.8382995Z ##[endgroup]
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.3973254Z self-check: all checks passed
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.4695593Z TAP version 13
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7780878Z # Subtest: only the spawned PID establishes main-window identity
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7786641Z ok 1 - only the spawned PID establishes main-window identity
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7787566Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7788177Z   duration_ms: 2.946
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7788836Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7789364Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7790259Z # Subtest: a missing executable-name match never authorizes a helper PID
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7796039Z ok 2 - a missing executable-name match never authorizes a helper PID
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7797026Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7797633Z   duration_ms: 1.0153
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7798229Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7798872Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7799901Z # Subtest: owner handles are normalized as integers without losing unknown values
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7803031Z ok 3 - owner handles are normalized as integers without losing unknown values
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7804042Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7804623Z   duration_ms: 0.482
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7805201Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7805680Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7822442Z # Subtest: successful sampling satisfies --require-enumerator for both arms
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7828281Z not ok 4 - successful sampling satisfies --require-enumerator for both arms
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7830223Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7830655Z   duration_ms: 53.4785
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7831062Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7832074Z   location: 'D:\\a\\DSH-Desktop-EAC\\DSH-Desktop-EAC\\reports\\t188-evidence\\first-window-ab.review.selfcheck.mjs:104:1'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7833283Z   failureType: 'testCodeFailure'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7834393Z   error: "ENOENT: no such file or directory, open 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\t194-review-MJPKg4\\record.json'"
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7835443Z   code: 'ENOENT'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7835854Z   stack: |-
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7836214Z     readFileSync (node:fs:441:20)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7837435Z     runWithEnumerator (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:97:42)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7842520Z     TestContext.<anonymous> (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:105:31)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7843827Z     Test.runInAsyncScope (node:async_hooks:214:14)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7844545Z     Test.run (node:internal/test_runner/test:1047:25)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7845568Z     Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7846514Z     Test.postRun (node:internal/test_runner/test:1173:19)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7847576Z     Test.run (node:internal/test_runner/test:1101:12)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7848462Z     async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7849192Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7850016Z # Subtest: saved windows retain the owner handle that explains their classification
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7855203Z not ok 5 - saved windows retain the owner handle that explains their classification
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7855995Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7856353Z   duration_ms: 47.7954
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7856648Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7857223Z   location: 'D:\\a\\DSH-Desktop-EAC\\DSH-Desktop-EAC\\reports\\t188-evidence\\first-window-ab.review.selfcheck.mjs:114:1'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7857831Z   failureType: 'testCodeFailure'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7858439Z   error: "ENOENT: no such file or directory, open 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\t194-review-KAJhEl\\record.json'"
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7858974Z   code: 'ENOENT'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7859168Z   stack: |-
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7859397Z     readFileSync (node:fs:441:20)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7860056Z     runWithEnumerator (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:97:42)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7861072Z     TestContext.<anonymous> (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:115:31)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7862163Z     Test.runInAsyncScope (node:async_hooks:214:14)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7862545Z     Test.run (node:internal/test_runner/test:1047:25)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7862985Z     Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7863460Z     Test.postRun (node:internal/test_runner/test:1173:19)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7864069Z     Test.run (node:internal/test_runner/test:1101:12)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7864622Z     async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7865151Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7865738Z # Subtest: a mid-run enumeration failure invalidates the final state and required evidence
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7866409Z not ok 6 - a mid-run enumeration failure invalidates the final state and required evidence
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7866817Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7866994Z   duration_ms: 48.3722
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7867211Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7867990Z   location: 'D:\\a\\DSH-Desktop-EAC\\DSH-Desktop-EAC\\reports\\t188-evidence\\first-window-ab.review.selfcheck.mjs:126:1'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7868602Z   failureType: 'testCodeFailure'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7869182Z   error: "ENOENT: no such file or directory, open 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\t194-review-riK61U\\record.json'"
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7869711Z   code: 'ENOENT'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7869900Z   stack: |-
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7870110Z     readFileSync (node:fs:441:20)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7870903Z     runWithEnumerator (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:97:42)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7872232Z     TestContext.<anonymous> (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:127:31)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7873012Z     Test.runInAsyncScope (node:async_hooks:214:14)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7873387Z     Test.run (node:internal/test_runner/test:1047:25)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7873824Z     Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7874312Z     Test.postRun (node:internal/test_runner/test:1173:19)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7875722Z     Test.run (node:internal/test_runner/test:1101:12)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7876369Z     async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7876909Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7877386Z # Subtest: valid JSON with no snapshot fields is not window evidence
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7878005Z not ok 7 - valid JSON with no snapshot fields is not window evidence
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7878334Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7878704Z   duration_ms: 45.8246
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7878919Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7879453Z   location: 'D:\\a\\DSH-Desktop-EAC\\DSH-Desktop-EAC\\reports\\t188-evidence\\first-window-ab.review.selfcheck.mjs:136:1'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7880024Z   failureType: 'testCodeFailure'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7880596Z   error: "ENOENT: no such file or directory, open 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\t194-review-1Q97Pn\\record.json'"
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7881122Z   code: 'ENOENT'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7881315Z   stack: |-
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7881525Z     readFileSync (node:fs:441:20)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7882162Z     runWithEnumerator (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:97:42)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7883158Z     TestContext.<anonymous> (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:137:31)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7883830Z     Test.runInAsyncScope (node:async_hooks:214:14)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7884204Z     Test.run (node:internal/test_runner/test:1047:25)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7884637Z     Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7885085Z     Test.postRun (node:internal/test_runner/test:1173:19)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7885451Z     Test.run (node:internal/test_runner/test:1101:12)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7885897Z     async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7886304Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7886722Z # Subtest: a snapshot missing a class name cannot establish an absent main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7887315Z not ok 8 - a snapshot missing a class name cannot establish an absent main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7887684Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7887868Z   duration_ms: 46.1261
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7906014Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7906918Z   location: 'D:\\a\\DSH-Desktop-EAC\\DSH-Desktop-EAC\\reports\\t188-evidence\\first-window-ab.review.selfcheck.mjs:147:1'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7907885Z   failureType: 'testCodeFailure'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7908856Z   error: "ENOENT: no such file or directory, open 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\t194-review-6ZyWY1\\record.json'"
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7909789Z   code: 'ENOENT'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7910125Z   stack: |-
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7910486Z     readFileSync (node:fs:441:20)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7911659Z     runWithEnumerator (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:97:42)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7913540Z     TestContext.<anonymous> (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/first-window-ab.review.selfcheck.mjs:148:31)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7914792Z     Test.runInAsyncScope (node:async_hooks:214:14)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7915457Z     Test.run (node:internal/test_runner/test:1047:25)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7916267Z     Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7917095Z     Test.postRun (node:internal/test_runner/test:1173:19)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7917789Z     Test.run (node:internal/test_runner/test:1101:12)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7918610Z     async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7919269Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7920169Z # Subtest: PowerShell source guard: integer PID keys use a hashtable, not ordered positional indexing
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7923700Z ok 9 - PowerShell source guard: integer PID keys use a hashtable, not ordered positional indexing
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7924887Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7925072Z   duration_ms: 0.6397
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7925287Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7925465Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7925907Z # Subtest: Win32 source guard: EnumWindows failure throws before returning collected windows
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7926581Z ok 10 - Win32 source guard: EnumWindows failure throws before returning collected windows
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7926993Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7927168Z   duration_ms: 0.629
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7928002Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:34.7928189Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7928457Z # Subtest: the two arms differ in exactly one property: windowsHide
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7929879Z ok 11 - the two arms differ in exactly one property: windowsHide
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7930735Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7931263Z   duration_ms: 1.6289
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7931864Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7932363Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7935037Z # Subtest: the spawn shape is the delivered launcher shape
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7936124Z ok 12 - the spawn shape is the delivered launcher shape
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7936858Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7937441Z   duration_ms: 0.8519
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7937853Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7938201Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7944663Z # Subtest: changing the environment would break the single-variable claim
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7945979Z ok 13 - changing the environment would break the single-variable claim
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7946840Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7947365Z   duration_ms: 0.2632
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7947914Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7948395Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7949337Z # Subtest: classification reads class name and owning pid, and keeps hidden windows
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7951641Z ok 14 - classification reads class name and owning pid, and keeps hidden windows
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7952585Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7953087Z   duration_ms: 0.9439
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7953650Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7954177Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7955185Z # Subtest: a window with an unknown class is recorded as unclassified, never as the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7956650Z ok 15 - a window with an unknown class is recorded as unclassified, never as the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7957650Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7958154Z   duration_ms: 0.2786
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7958675Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7959292Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7960483Z # Subtest: console hosts are pulled into the reported pid set
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7962055Z ok 16 - console hosts are pulled into the reported pid set
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7962843Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7963338Z   duration_ms: 0.3349
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7963862Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7964345Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7965199Z # Subtest: redaction removes local roots, user names, tokens and long hex
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7966442Z ok 17 - redaction removes local roots, user names, tokens and long hex
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7967301Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7967819Z   duration_ms: 0.8102
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7968335Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7968821Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7971234Z # Subtest: path redaction keeps values the probe itself supplied
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7972365Z ok 18 - path redaction keeps values the probe itself supplied
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7973181Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7978453Z   duration_ms: 0.1621
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7979079Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7981117Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7982478Z # Subtest: the enumerator reports its absence instead of inventing evidence
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7983680Z ok 19 - the enumerator reports its absence instead of inventing evidence
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7984561Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7985050Z   duration_ms: 0.6991
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7985602Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7986120Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7988760Z # Subtest: a real child is spawned twice with identical options except windowsHide
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.7996376Z ok 20 - a real child is spawned twice with identical options except windowsHide
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8000673Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8001175Z   duration_ms: 934.761
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8001709Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8002967Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8003797Z # Subtest: --require-enumerator fails loudly when nothing could be observed
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8038370Z ok 21 - --require-enumerator fails loudly when nothing could be observed
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8066766Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8067628Z   duration_ms: 922.9856
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8068122Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8091522Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8092342Z # Subtest: a missing executable is reported, not spawned
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8093291Z ok 22 - a missing executable is reported, not spawned
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8094003Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8094498Z   duration_ms: 55.8437
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8095030Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8095525Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8096505Z # Subtest: a Qt tooltip is a helper window, not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8098319Z ok 23 - a Qt tooltip is a helper window, not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8099017Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8099373Z   duration_ms: 0.7075
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8099761Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8100058Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8100678Z # Subtest: the save-bits, popup and drag helpers are helper windows too
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8101601Z ok 24 - the save-bits, popup and drag helpers are helper windows too
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8102230Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8102520Z   duration_ms: 0.2496
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8102850Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8103316Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8104174Z # Subtest: IME and TSF windows are helper windows, not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8105396Z ok 25 - IME and TSF windows are helper windows, not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8105926Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8106230Z   duration_ms: 0.2316
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8106456Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8106633Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8107147Z # Subtest: a Qt-looking window owned by another process is unclassified, not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8108299Z ok 26 - a Qt-looking window owned by another process is unclassified, not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8108978Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8109267Z   duration_ms: 0.2159
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8109617Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8109908Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8110616Z # Subtest: the main window class is anchored: a longer Qt-ish class is not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8111737Z ok 27 - the main window class is anchored: a longer Qt-ish class is not the main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8112409Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8112694Z   duration_ms: 0.1846
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8113017Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8113299Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8113949Z # Subtest: a main-class window that has an owner is not the top-level main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8114963Z ok 28 - a main-class window that has an owner is not the top-level main window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8115595Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8115879Z   duration_ms: 0.207
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8116199Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8116487Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8117168Z # Subtest: several main-window candidates are reported as uncertain, not as a verdict
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8118255Z ok 29 - several main-window candidates are reported as uncertain, not as a verdict
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8118921Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8119203Z   duration_ms: 0.2366
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8119535Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8119821Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8120416Z # Subtest: no main window at all is absent, and a single hidden one is hidden
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8121342Z ok 30 - no main window at all is absent, and a single hidden one is hidden
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8121939Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8122227Z   duration_ms: 0.1732
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8122549Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8122858Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8123561Z # Subtest: responsiveness is recorded separately and never claims the window painted
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8125652Z ok 31 - responsiveness is recorded separately and never claims the window painted
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8126403Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8126705Z   duration_ms: 0.2341
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8127046Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8127326Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8127952Z # Subtest: a window outside the probed process tree is never classified as Qt
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8128915Z ok 32 - a window outside the probed process tree is never classified as Qt
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8129826Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8130186Z   duration_ms: 0.1756
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8130550Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8130871Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8131609Z # Subtest: the enumerator emits responsiveness bits, and the probe records the verdict
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8132761Z ok 33 - the enumerator emits responsiveness bits, and the probe records the verdict
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8133466Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8133787Z   duration_ms: 0.658
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8134164Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8134468Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8135175Z # Subtest: the owner handle, not the owner pid, decides whether a window is top-level
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8136321Z ok 34 - the owner handle, not the owner pid, decides whether a window is top-level
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8137037Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8137382Z   duration_ms: 0.2119
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8137757Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8138085Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8138706Z # Subtest: a main-class window with no owner field is not promoted
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8139597Z ok 35 - a main-class window with no owner field is not promoted
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8140263Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8140579Z   duration_ms: 0.2347
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8140952Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8141280Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8142050Z # Subtest: only the spawned process establishes app identity, regardless of executable name
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8143308Z ok 36 - only the spawned process establishes app identity, regardless of executable name
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8144091Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8144405Z   duration_ms: 0.1611
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8144765Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8145065Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8145773Z # Subtest: a main window of a process the probe cannot bind is uncertain, never visible
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8146915Z ok 37 - a main window of a process the probe cannot bind is uncertain, never visible
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8147624Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8147926Z   duration_ms: 0.257
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8148285Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8148590Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8149291Z # Subtest: an empty window station is an environment problem, not an absent window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8150364Z ok 38 - an empty window station is an environment problem, not an absent window
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8151046Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8151350Z   duration_ms: 0.1616
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8151707Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8152017Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8152548Z # Subtest: a truncated process walk cannot produce absent
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8153316Z ok 39 - a truncated process walk cannot produce absent
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8153868Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8154167Z   duration_ms: 0.1599
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8154524Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8154832Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8155543Z # Subtest: the enumerator is called with an explicit depth and reports the walk bound
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8156765Z ok 40 - the enumerator is called with an explicit depth and reports the walk bound # SKIP
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8157548Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8157886Z   duration_ms: 0.1541
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8158267Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8158589Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8159353Z # Subtest: the probe records partial evidence instead of a last state it did not observe
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8160557Z ok 41 - the probe records partial evidence instead of a last state it did not observe
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8161293Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8161906Z   duration_ms: 0.5344
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8162261Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:36.8162567Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0172347Z # Subtest: source pin resolves only the locked repository and a full commit
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0174966Z ok 42 - source pin resolves only the locked repository and a full commit
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0175631Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0175920Z   duration_ms: 8.1309
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0176240Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0176773Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0180132Z # Subtest: safe summary projects numbers and enums without private raw fields
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0181858Z ok 43 - safe summary projects numbers and enums without private raw fields
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0182442Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0182735Z   duration_ms: 2.5408
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0183053Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0183745Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0193306Z # Subtest: absent and uncertain windows are diagnostic states, not a visibility gate
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0194268Z ok 44 - absent and uncertain windows are diagnostic states, not a visibility gate
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0194936Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0195203Z   duration_ms: 1.2823
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0195484Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0195732Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0220244Z # Subtest: partial or unavailable enumeration fails and clears any terminal state
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0223577Z ok 45 - partial or unavailable enumeration fails and clears any terminal state
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0224473Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0224898Z   duration_ms: 0.8097
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0225368Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0225807Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0226636Z # Subtest: wrong platform, schema, arm set or A/B settings cannot produce acceptance
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0227854Z ok 46 - wrong platform, schema, arm set or A/B settings cannot produce acceptance
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0228668Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0229105Z   duration_ms: 0.7461
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0229564Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0230016Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0230735Z # Subtest: nonzero probe status and spontaneous child failure fail infrastructure acceptance
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0231662Z ok 47 - nonzero probe status and spontaneous child failure fail infrastructure acceptance
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0232343Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0232620Z   duration_ms: 0.425
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0232934Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0233166Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0233729Z # Subtest: missing or malformed records produce a bounded safe failure report
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0234634Z ok 48 - missing or malformed records produce a bounded safe failure report
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0235206Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0235393Z   duration_ms: 0.3831
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0235599Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0235769Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0236030Z # Subtest: pin CLI writes only safe source outputs
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0236589Z ok 49 - pin CLI writes only safe source outputs
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0237012Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0237300Z   duration_ms: 59.3656
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0237503Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0237672Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0238242Z # Subtest: SHA pins and provenance reject coercible non-string values
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0239089Z ok 50 - SHA pins and provenance reject coercible non-string values
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0239628Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0239928Z   duration_ms: 0.926
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0240149Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0240323Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0241995Z # Subtest: equally missing A/B settings are incomplete evidence, not identical settings
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0243442Z ok 51 - equally missing A/B settings are incomplete evidence, not identical settings
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0244317Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0244735Z   duration_ms: 0.8231
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0245168Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0245449Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0246402Z # Subtest: a child must remain observable for the hold period and have a confirmed exit
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0248301Z ok 52 - a child must remain observable for the hold period and have a confirmed exit
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0248984Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0249257Z   duration_ms: 0.5399
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0249595Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0249776Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0255963Z # Subtest: missing native schema and terminal state cannot establish completed sampling
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0257837Z ok 53 - missing native schema and terminal state cannot establish completed sampling
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0259768Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0260138Z   duration_ms: 1.1797
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0260460Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0260727Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0261349Z # Subtest: CLI captures private raw streams, publishes safe data, and rejects stale records
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0262937Z not ok 54 - CLI captures private raw streams, publishes safe data, and rejects stale records
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0263760Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0264035Z   duration_ms: 49.7554
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0264350Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0264901Z   location: 'D:\\a\\DSH-Desktop-EAC\\DSH-Desktop-EAC\\reports\\t188-evidence\\windows-native-acceptance.selfcheck.mjs:177:1'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0265490Z   failureType: 'testCodeFailure'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0265735Z   error: |-
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0265957Z     node:internal/modules/esm/load:184
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0266324Z         throw new ERR_UNSUPPORTED_ESM_URL_SCHEME(parsed, schemes);
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0266649Z               ^
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0266928Z     
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0268147Z     Error [ERR_UNSUPPORTED_ESM_URL_SCHEME]: Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. On Windows, absolute paths must be valid file:// URLs. Received protocol 'c:'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0270067Z         at throwIfUnsupportedURLScheme (node:internal/modules/esm/load:184:11)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0270674Z         at defaultLoad (node:internal/modules/esm/load:82:3)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0271105Z         at ModuleLoader.load (node:internal/modules/esm/loader:801:12)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0271631Z         at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:586:43)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0272139Z         at #createModuleJob (node:internal/modules/esm/loader:610:36)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0272612Z         at #getJobFromResolveResult (node:internal/modules/esm/loader:341:34)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0273167Z         at ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:309:41)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0273787Z         at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:650:25) {
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0274273Z       code: 'ERR_UNSUPPORTED_ESM_URL_SCHEME'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0274541Z     }
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0274700Z     
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0274873Z     Node.js v22.19.0
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0275063Z     
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0275216Z     
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0275366Z     1 !== 0
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0275525Z     
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0275692Z   code: 'ERR_ASSERTION'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0275917Z   name: 'AssertionError'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0276123Z   expected: 0
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0276293Z   actual: 1
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0276470Z   operator: 'strictEqual'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0276670Z   stack: |-
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0276991Z     throwIfUnsupportedURLScheme (node:internal/modules/esm/load:184:11)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0277439Z     defaultLoad (node:internal/modules/esm/load:82:3)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0277835Z     ModuleLoader.load (node:internal/modules/esm/loader:801:12)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0278361Z     ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:586:43)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0279239Z     #createModuleJob (node:internal/modules/esm/loader:610:36)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0280046Z     #getJobFromResolveResult (node:internal/modules/esm/loader:341:34)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0281009Z     ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:309:41)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0282054Z     async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:650:25) {
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0283675Z     TestContext.<anonymous> (file:///D:/a/DSH-Desktop-EAC/DSH-Desktop-EAC/reports/t188-evidence/windows-native-acceptance.selfcheck.mjs:216:14)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0284418Z     async Test.run (node:internal/test_runner/test:1054:7)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0284885Z     async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0285257Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0285689Z # Subtest: native CLI refuses non-Windows locally and still writes safe failure artifacts
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0286562Z ok 55 - native CLI refuses non-Windows locally and still writes safe failure artifacts # SKIP
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0286982Z   ---
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0287154Z   duration_ms: 0.1164
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0287353Z   type: 'test'
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0287528Z   ...
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0374235Z 1..55
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0374555Z # tests 55
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0375211Z # suites 0
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0376549Z # pass 47
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0377540Z # fail 6
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0378517Z # cancelled 0
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0379585Z # skipped 2
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0380481Z # todo 0
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.0381761Z # duration_ms 2589.4992
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.2547931Z [31;1mException: [0mD:\a\_temp\44f3ec87-809a-4be8-bdc7-dfe2099fbe9e.ps1:17[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.2548871Z [31;1m[0m[36;1mLine |[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.2549840Z [31;1m[0m[36;1m[36;1m  17 | [0m if ($LASTEXITCODE -ne 0) { [36;1mthrow 'probe-tests-failed'[0m }[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.2550961Z [31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m     | [31;1m                            ~~~~~~~~~~~~~~~~~~~~~~~~~~[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.2551748Z [31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m[31;1m[31;1m[36;1m     | [31;1mprobe-tests-failed[0m
+native-probe	Check probe syntax and behavior	2026-12-05T06:59:37.2970985Z ##[error]Process completed with exit code 1.

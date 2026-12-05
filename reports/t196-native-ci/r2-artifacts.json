@@ -1,0 +1,25 @@
+{
+  "total_count": 1,
+  "artifacts": [
+    {
+      "id": 15921157552,
+      "node_id": "MDg6QXJ0aWZhY3QxNTkyMTE1NzU1Mg==",
+      "name": "windows-native-probe-47492508755-1",
+      "size_in_bytes": 835,
+      "url": "https://api.github.com/repos/lbn2011/DSH-Desktop-EAC/actions/artifacts/15921157552",
+      "archive_download_url": "https://api.github.com/repos/lbn2011/DSH-Desktop-EAC/actions/artifacts/15921157552/zip",
+      "expired": false,
+      "digest": "sha256:f766d9a5d6033dd5b0f19656d66d1f478ff56a5e5788761287b42f22f75db30c",
+      "created_at": "2026-12-05T07:10:53Z",
+      "updated_at": "2026-12-05T07:10:53Z",
+      "expires_at": "2026-12-08T07:10:53Z",
+      "workflow_run": {
+        "id": 47492508755,
+        "repository_id": 1394867415,
+        "head_repository_id": 1394867415,
+        "head_branch": "ci/first-window-native-20261205",
+        "head_sha": "5c532967e7764592c21bc7c274026df0107fcb71"
+      }
+    }
+  ]
+}

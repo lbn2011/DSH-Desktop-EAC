@@ -1,0 +1,1 @@
+$ node --check reports/t188-evidence/windows-native-acceptance.mjs

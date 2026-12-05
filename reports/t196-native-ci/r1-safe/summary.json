@@ -1,0 +1,7 @@
+{
+  "acceptance": "failed",
+  "reason": "native-stage-not-completed",
+  "schemaVersion": 1,
+  "evidenceKind": "source-rebuild",
+  "arms": []
+}

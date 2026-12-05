@@ -1,0 +1,126 @@
+{
+  "kind": "t196 local R2 preflight",
+  "capturedAt": "2026-12-05T07:13:06Z",
+  "workspace": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window",
+  "headBefore": {
+    "argv": [
+      "git",
+      "rev-parse",
+      "HEAD"
+    ],
+    "exitCode": 0,
+    "stdout": "5c532967e7764592c21bc7c274026df0107fcb71\n",
+    "stderr": ""
+  },
+  "branchBefore": {
+    "argv": [
+      "git",
+      "branch",
+      "--show-current"
+    ],
+    "exitCode": 0,
+    "stdout": "ci/first-window-native-20261205\n",
+    "stderr": ""
+  },
+  "statusBefore": {
+    "argv": [
+      "git",
+      "status",
+      "--short",
+      "--branch"
+    ],
+    "exitCode": 0,
+    "stdout": "## ci/first-window-native-20261205...eac-fork/ci/first-window-native-20261205\n M reports/t196-native-first-window-ci.md\n?? reports/t196-native-ci/git-submodule-helper-v2.56.1.c\n?? reports/t196-native-ci/local-r2/\n?? reports/t196-native-ci/r0-jobs.json\n?? reports/t196-native-ci/r1-jobs-initial.json\n?? reports/t196-native-ci/r1-run-initial.json\n?? reports/t196-native-ci/r1-safe/\n?? reports/t196-native-ci/r2-artifacts.json\n?? reports/t196-native-ci/r2-jobs-final.json\n?? reports/t196-native-ci/r2-jobs-initial.json\n?? reports/t196-native-ci/r2-run-final.json\n?? reports/t196-native-ci/r2-run-initial.json\n?? reports/t196-native-ci/r2-safe/\n?? reports/t196-native-ci/static-review.md\n",
+    "stderr": ""
+  },
+  "diffBefore": {
+    "command": [
+      "git",
+      "diff",
+      "--binary",
+      "--no-ext-diff"
+    ],
+    "exitCode": 0,
+    "sha256": "9f9dcee722422407ea53c9cd1138839996211b81e5315c9fe2ceffa026422c4c",
+    "bytes": 2671
+  },
+  "stagedDiffBefore": {
+    "command": [
+      "git",
+      "diff",
+      "--cached",
+      "--binary",
+      "--no-ext-diff"
+    ],
+    "exitCode": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  "sourceHashesBefore": {
+    "reports/t188-evidence/first-window-ab.mjs": {
+      "sha256": "4b843d38b3d41161abfb237b9192ec703d1108e62ea7671f2571490aef622ff7",
+      "bytes": 41274
+    },
+    "reports/t188-evidence/first-window-ab.selfcheck.mjs": {
+      "sha256": "4b792f5380a74d7042cb7de64a7883c4d4ad85b1f670b2040c1e7a050dff6507",
+      "bytes": 22440
+    },
+    "reports/t188-evidence/first-window-ab.review.selfcheck.mjs": {
+      "sha256": "6267e9d9ff27fd7b3beb882d4b071527f1485e7af4851837f5fc514be81d18a6",
+      "bytes": 8256
+    },
+    "reports/t188-evidence/windows-native-acceptance.mjs": {
+      "sha256": "4faab5d35f060130fa3692c55c6e41db834af2f91716cdded5305dab565c8c72",
+      "bytes": 10073
+    },
+    "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs": {
+      "sha256": "1419143f81bb8070b25fbd6b86521c6a8ff1a1dd93ec793d74975145e3481396",
+      "bytes": 12778
+    },
+    "reports/t188-evidence/enum-top-level-windows.ps1": {
+      "sha256": "bc60dbd877a8418bef73c47ed2dc776943610d82281b9c4977645f3f6e86c3e8",
+      "bytes": 9045
+    },
+    ".github/workflows/windows-native-probe.yml": {
+      "sha256": "d26d69803edfc57bad7549ae8d610f358baa410bc86013c658e5ab45300344cc",
+      "bytes": 8638
+    },
+    "dsh-desktop/scripts/qt-artifacts.lock.json": {
+      "sha256": "b6395029d912c4a3882b6757286168e1a84c4ed2e14d0e81ecf57d5855539dba",
+      "bytes": 6099
+    }
+  },
+  "runner": {
+    "source": "/data/EAC-Desktop/.worktrees/eac/t194-probe-pid-r4/reports/t196-evidence/run-local-round.py",
+    "destination": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window/reports/t196-native-ci/local-r2/run-local-round.py",
+    "sha256": "65abc688f14b1a255407ba1d0184d8a25ac9b5c572233e7103480cf442f3dbc3",
+    "mode": "0o755",
+    "pathAdaptations": {
+      "ROOT = pathlib.Path(__file__).resolve().parents[2]": "ROOT = pathlib.Path(__file__).resolve().parents[3]",
+      "EVIDENCE = ROOT / 'reports/t196-evidence'": "EVIDENCE = ROOT / 'reports/t196-native-ci/local-r2'",
+      "REPORT = 'reports/t196-first-window-resume-results.md'": "REPORT = 'reports/t196-local-r2-results.md'",
+      "return name == REPORT or name.startswith('reports/t196-evidence/')": "return name == REPORT or name.startswith('reports/t196-native-ci/local-r2/')"
+    }
+  },
+  "plannedCommands": [
+    "node --check reports/t188-evidence/first-window-ab.mjs",
+    "node --check reports/t188-evidence/first-window-ab.selfcheck.mjs",
+    "node --check reports/t188-evidence/first-window-ab.review.selfcheck.mjs",
+    "node --check reports/t188-evidence/windows-native-acceptance.mjs",
+    "node --check reports/t188-evidence/windows-native-acceptance.selfcheck.mjs",
+    "node reports/t188-evidence/first-window-ab.mjs --self-check",
+    "node --test --test-concurrency=1 reports/t188-evidence/first-window-ab.selfcheck.mjs reports/t188-evidence/first-window-ab.review.selfcheck.mjs reports/t188-evidence/windows-native-acceptance.selfcheck.mjs"
+  ],
+  "resourcePolicy": {
+    "CPUQuota": "50%",
+    "MemoryMax": "384M",
+    "MemorySwapMax": "0",
+    "TasksMax": "64",
+    "RuntimeMaxSec": "90",
+    "User": "nobody",
+    "Group": "nogroup",
+    "lock": "/data/qt-phase3/logs/verify.lock",
+    "verification": "inside each unique systemd service before any Node command"
+  },
+  "sourceScope": "Read-only test sources; no source/workflow/product/lock edits by R2."
+}

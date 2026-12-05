@@ -1,0 +1,161 @@
+{
+  "total_count": 1,
+  "jobs": [
+    {
+      "id": 145585690819,
+      "run_id": 47491695621,
+      "workflow_name": "Windows native first-window probe",
+      "head_branch": "ci/first-window-native-20261205",
+      "run_url": "https://api.github.com/repos/lbn2011/DSH-Desktop-EAC/actions/runs/47491695621",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOUyP8188AAAAh5ZVYww",
+      "head_sha": "3b852469f1dfbb698f30df26034db2e6b6d2923b",
+      "url": "https://api.github.com/repos/lbn2011/DSH-Desktop-EAC/actions/jobs/145585690819",
+      "html_url": "https://github.com/lbn2011/DSH-Desktop-EAC/actions/runs/47491695621/job/145585690819",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-05T06:59:09Z",
+      "started_at": "2026-12-05T06:59:11Z",
+      "completed_at": "2026-12-05T06:59:39Z",
+      "name": "native-probe",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-05T06:59:12Z",
+          "completed_at": "2026-12-05T06:59:17Z"
+        },
+        {
+          "name": "Initialize safe failure evidence",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-05T06:59:17Z",
+          "completed_at": "2026-12-05T06:59:18Z"
+        },
+        {
+          "name": "Checkout probe and source lock",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-05T06:59:18Z",
+          "completed_at": "2026-12-05T06:59:23Z"
+        },
+        {
+          "name": "Set up Node",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-05T06:59:23Z",
+          "completed_at": "2026-12-05T06:59:33Z"
+        },
+        {
+          "name": "Check probe syntax and behavior",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 5,
+          "started_at": "2026-12-05T06:59:33Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Read locked source identity",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Checkout exactly the locked Qt host source",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 7,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Verify source checkout",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 8,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Install the pinned Qt SDK",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Set up MSVC x64 environment",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Build native Qt host only",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Deploy Qt and QML runtime for this runner",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Run actual PowerShell and Win32 A/B sampling",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 13,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:37Z"
+        },
+        {
+          "name": "Upload safe evidence only",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-05T06:59:37Z",
+          "completed_at": "2026-12-05T06:59:38Z"
+        },
+        {
+          "name": "Post Set up Node",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 28,
+          "started_at": "2026-12-05T06:59:38Z",
+          "completed_at": "2026-12-05T06:59:38Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 29,
+          "started_at": "2026-12-05T06:59:38Z",
+          "completed_at": "2026-12-05T06:59:38Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/lbn2011/DSH-Desktop-EAC/check-runs/145585690819",
+      "labels": [
+        "windows-2022"
+      ],
+      "runner_id": 1000001520,
+      "runner_name": "GitHub Actions 1000001520",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}

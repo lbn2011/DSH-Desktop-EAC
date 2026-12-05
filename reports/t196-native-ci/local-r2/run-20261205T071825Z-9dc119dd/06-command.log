@@ -1,0 +1,2 @@
+$ node reports/t188-evidence/first-window-ab.mjs --self-check
+self-check: all checks passed
