@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classifyWindows, mainWindowVerdict, ownerHandleOf, ownerIsAbsent, resolveAppPids } from './first-window-ab.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -89,7 +89,7 @@ cp.spawnSync = function(exe, args, options) {
 syncBuiltinESMExports();
 `, 'utf8');
     const result = spawnSync(process.execPath, [
-      '--import', fixture, PROBE, '--child-mode', 'fake',
+      '--import', pathToFileURL(fixture).href, PROBE, '--child-mode', 'fake',
       '--hold-ms', '150', '--interval-ms', '10', '--grace-ms', '2000',
       '--out', out, ...(requireEnumerator ? ['--require-enumerator'] : []),
     ], { encoding: 'utf8', timeout: 15_000 });

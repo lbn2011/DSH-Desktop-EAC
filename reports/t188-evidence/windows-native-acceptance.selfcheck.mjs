@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const HELPER = new URL('./windows-native-acceptance.mjs', import.meta.url);
@@ -208,7 +208,7 @@ test('CLI captures private raw streams, publishes safe data, and rejects stale r
         for (const arm of stale.arms) arm.exe.sha256 = createHash('sha256').update(readFileSync(exe)).digest('hex');
         writeFileSync(join(raw, 'record.json'), JSON.stringify(stale));
       }
-      const result = spawnSync(process.execPath, ['--import', fixture, fileURLToPath(HELPER), 'run',
+      const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href, fileURLToPath(HELPER), 'run',
         '--exe', exe, '--raw-dir', raw, '--safe-dir', safe,
         '--source-commit', 'b'.repeat(40), '--eac-commit', 'a'.repeat(40)], {
         encoding: 'utf8', env: { ...process.env, T195_FIXTURE_MODE: mode }, timeout: 10000,
