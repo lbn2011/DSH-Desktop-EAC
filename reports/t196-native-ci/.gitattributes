@@ -1,0 +1,4 @@
+# Preserve captured evidence bytes and their recorded SHA-256 digests.
+*.log -text
+*.json -text
+*.patch -text

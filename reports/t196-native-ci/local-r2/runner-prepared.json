@@ -1,0 +1,9 @@
+{
+  "capturedAt": "2026-12-05T07:18:25Z",
+  "runnerSha256": "823405ba5ccb3e008f7f96268f74030646be01eda5bfe049e4af84fb122cc881",
+  "runnerMode": "0o755",
+  "evidenceMode": "0o755",
+  "pythonAst": "passed",
+  "perAttemptEvidence": "Unique run-* directory contains before/after/launch/wrapper/test-results. No R0/R1 paths are overwritten.",
+  "sourceGuards": "All eight source SHA checked before launch, after resource proof, before each command, after all commands."
+}

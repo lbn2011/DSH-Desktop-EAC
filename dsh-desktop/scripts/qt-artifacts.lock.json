@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "appRepository": "lbn2011/dsh-qt-app",
+    "appCommit": "1991826503f066ed26ab514bb6464ac24e090f0b",
+    "appVersion": "0.1.0",
+    "addonRepository": "lbn2011/dsh-qt-napi",
+    "addonCommit": "87084a6901297a4fe9af997d4b8cdf9d829b0f67",
+    "testRun": 45888369016,
+    "buildRun": 45888369048,
+    "pluginRun": 45888369048,
+    "pluginAppCommit": "1991826503f066ed26ab514bb6464ac24e090f0b"
+  },
+  "platforms": {
+    "linux-x64": {
+      "status": "verified",
+      "reason": null
+    },
+    "windows-x64": {
+      "status": "verified",
+      "reason": null
+    },
+    "macos-arm64": {
+      "status": "unavailable",
+      "reason": "macOS jobs were cancelled before any step; t50 records no macOS build, test, or artifact evidence."
+    }
+  },
+  "artifacts": [
+    {
+      "id": "linux-x64-archive-tar-gz",
+      "platform": "linux-x64",
+      "kind": "archive",
+      "format": "tar.gz",
+      "file": "dsh-qt-app-0.1.0-Linux-x86_64.tar.gz",
+      "stagedPath": "dsh-qt-app-0.1.0-Linux-x86_64.tar.gz",
+      "artifactName": "dsh-qt-app-package-Linux-X64",
+      "availability": "ci-artifact",
+      "size": 378813,
+      "sha256": "8ac82c7ea9ccf06ecc42610739e8f6adb56c09b668b3934c12e1a0b5b19921c6",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15149818507
+      }
+    },
+    {
+      "id": "linux-x64-archive-zip",
+      "platform": "linux-x64",
+      "kind": "archive",
+      "format": "zip",
+      "file": "dsh-qt-app-0.1.0-Linux-x86_64.zip",
+      "stagedPath": "dsh-qt-app-0.1.0-Linux-x86_64.zip",
+      "artifactName": "dsh-qt-app-package-Linux-X64",
+      "availability": "ci-artifact",
+      "size": 380737,
+      "sha256": "c80dd988af025055839e1faef3c0f4af8ff90e40182d5ea7accfc6f5808a0c4a",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15149818507
+      }
+    },
+    {
+      "id": "linux-x64-app",
+      "platform": "linux-x64",
+      "kind": "app",
+      "format": "elf",
+      "file": "dsh-qt-app",
+      "stagedPath": "dsh-qt-app",
+      "artifactName": "dsh-qt-app-Linux-X64",
+      "availability": "ci-artifact",
+      "size": 479136,
+      "sha256": "f3cd73381ddd462c6ee0adffc7f123051d5856cb7de2fc67e3106736c811857b",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15150437824
+      }
+    },
+    {
+      "id": "linux-x64-addon",
+      "platform": "linux-x64",
+      "kind": "addon",
+      "format": "elf",
+      "file": "qt-bridge.node",
+      "stagedPath": "linux-x64/qt-bridge.node",
+      "artifactName": "napi-prebuild-Linux-X64",
+      "availability": "ci-artifact",
+      "size": 470504,
+      "sha256": "86bdc061d786dcefbb992f54dcef974ee7dc50862575e46fbb626eef6731a60f",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15150432378
+      }
+    },
+    {
+      "id": "windows-x64-archive-zip",
+      "platform": "windows-x64",
+      "kind": "archive",
+      "format": "zip",
+      "file": "dsh-qt-app-0.1.0-Windows-AMD64.zip",
+      "stagedPath": "dsh-qt-app-0.1.0-Windows-AMD64.zip",
+      "artifactName": "dsh-qt-app-package-Windows-X64",
+      "availability": "ci-artifact",
+      "size": 409722,
+      "sha256": "d78dd8a3d4ee90e31568038b883c6eee11154cc7ad83a11dc0dc1e66d502e801",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15149689579
+      }
+    },
+    {
+      "id": "windows-x64-archive-nsis",
+      "platform": "windows-x64",
+      "kind": "archive",
+      "format": "nsis",
+      "file": "dsh-qt-app-0.1.0-Windows-AMD64.exe",
+      "stagedPath": "dsh-qt-app-0.1.0-Windows-AMD64.exe",
+      "artifactName": "dsh-qt-app-package-Windows-X64",
+      "availability": "ci-artifact",
+      "size": 575073,
+      "sha256": "1f24682f985b3b95d02e88228eeeeb6479e3c3609a59d5d30bcd9eaf63f4142b",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15149689579
+      }
+    },
+    {
+      "id": "windows-x64-app",
+      "platform": "windows-x64",
+      "kind": "app",
+      "format": "pe",
+      "file": "dsh-qt-app.exe",
+      "stagedPath": "dsh-qt-app.exe",
+      "artifactName": "dsh-qt-app-Windows-X64",
+      "availability": "ci-artifact",
+      "size": 418816,
+      "sha256": "d4ceaf834ef5e37d31fe32f6180bdc9d324ddff09894f358e1d1a252062e4637",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15149804308
+      }
+    },
+    {
+      "id": "windows-x64-addon",
+      "platform": "windows-x64",
+      "kind": "addon",
+      "format": "pe",
+      "file": "qt-bridge.node",
+      "stagedPath": "win32-x64/qt-bridge.node",
+      "artifactName": "napi-prebuild-Windows-X64",
+      "availability": "ci-artifact",
+      "size": 449536,
+      "sha256": "0907ffe850302e22b63f5c391d68dccb698f190e002104014412a0f27a698eca",
+      "origin": {
+        "run": "build",
+        "runId": 45888369048,
+        "artifactId": 15150851018
+      }
+    },
+    {
+      "id": "linux-x64-plugin",
+      "platform": "linux-x64",
+      "kind": "plugin",
+      "format": "tar.gz",
+      "file": "deepseek-ai-dsh-qt-app-0.1.0.tgz",
+      "stagedPath": "deepseek-ai-dsh-qt-app-0.1.0.tgz",
+      "artifactName": "dsh-qt-app-plugin",
+      "availability": "ci-artifact",
+      "size": 656945,
+      "sha256": "0b9e78e547e9d50b18df7471ca2bd23014c66a3a0454d79131c612f697bc510a",
+      "origin": {
+        "run": "plugin",
+        "runId": 45888369048,
+        "artifactId": 15149609644
+      }
+    },
+    {
+      "id": "windows-x64-plugin",
+      "platform": "windows-x64",
+      "kind": "plugin",
+      "format": "tar.gz",
+      "file": "deepseek-ai-dsh-qt-app-0.1.0.tgz",
+      "stagedPath": "deepseek-ai-dsh-qt-app-0.1.0.tgz",
+      "artifactName": "dsh-qt-app-plugin",
+      "availability": "ci-artifact",
+      "size": 656945,
+      "sha256": "0b9e78e547e9d50b18df7471ca2bd23014c66a3a0454d79131c612f697bc510a",
+      "origin": {
+        "run": "plugin",
+        "runId": 45888369048,
+        "artifactId": 15149609644
+      }
+    }
+  ]
+}

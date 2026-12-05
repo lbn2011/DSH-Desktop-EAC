@@ -1,0 +1,106 @@
+{
+  "status": "passed",
+  "startedAt": "2026-12-05T07:18:26.193597+00:00",
+  "commands": [
+    {
+      "number": 1,
+      "argv": [
+        "node",
+        "--check",
+        "reports/t188-evidence/first-window-ab.mjs"
+      ],
+      "exitCode": 0,
+      "durationSeconds": 0.026169,
+      "log": "01-command.log"
+    },
+    {
+      "number": 2,
+      "argv": [
+        "node",
+        "--check",
+        "reports/t188-evidence/first-window-ab.selfcheck.mjs"
+      ],
+      "exitCode": 0,
+      "durationSeconds": 0.018609,
+      "log": "02-command.log"
+    },
+    {
+      "number": 3,
+      "argv": [
+        "node",
+        "--check",
+        "reports/t188-evidence/first-window-ab.review.selfcheck.mjs"
+      ],
+      "exitCode": 0,
+      "durationSeconds": 0.064651,
+      "log": "03-command.log"
+    },
+    {
+      "number": 4,
+      "argv": [
+        "node",
+        "--check",
+        "reports/t188-evidence/windows-native-acceptance.mjs"
+      ],
+      "exitCode": 0,
+      "durationSeconds": 0.019799,
+      "log": "04-command.log"
+    },
+    {
+      "number": 5,
+      "argv": [
+        "node",
+        "--check",
+        "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs"
+      ],
+      "exitCode": 0,
+      "durationSeconds": 0.071371,
+      "log": "05-command.log"
+    },
+    {
+      "number": 6,
+      "argv": [
+        "node",
+        "reports/t188-evidence/first-window-ab.mjs",
+        "--self-check"
+      ],
+      "exitCode": 0,
+      "durationSeconds": 0.052927,
+      "log": "06-command.log"
+    },
+    {
+      "number": 7,
+      "argv": [
+        "node",
+        "--test",
+        "--test-concurrency=1",
+        "reports/t188-evidence/first-window-ab.selfcheck.mjs",
+        "reports/t188-evidence/first-window-ab.review.selfcheck.mjs",
+        "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs"
+      ],
+      "exitCode": 0,
+      "durationSeconds": 10.650152,
+      "log": "07-command.log"
+    }
+  ],
+  "suiteCounts": {
+    "tests": 55,
+    "suites": 0,
+    "pass": 55,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "sourceHashesVerifiedAfterTests": true,
+  "notRunCommands": [],
+  "finishedAt": "2026-12-05T07:18:37.101729+00:00",
+  "durationSeconds": 10.930558,
+  "resourceAfter": {
+    "memory.current": "116842496",
+    "memory.peak": "316329984",
+    "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0",
+    "pids.current": "1",
+    "cpu.stat": "usage_usec 3875478\nuser_usec 2184218\nsystem_usec 1691259\nnice_usec 0\nnr_periods 109\nnr_throttled 66\nthrottled_usec 3322319\nnr_bursts 0\nburst_usec 0"
+  }
+}

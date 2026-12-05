@@ -1,0 +1,58 @@
+{
+  "startedAt": "2026-12-05T07:18:26.171206+00:00",
+  "unit": "t196-local-r2-20261205T071825Z-9dc119dd.service",
+  "pid": 2473102,
+  "uid": 65534,
+  "gid": 65534,
+  "cwd": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window",
+  "cgroupPath": "/system.slice/t196-local-r2-20261205T071825Z-9dc119dd.service",
+  "cgroupActual": {
+    "cpu.max": "50000 100000",
+    "memory.max": "402653184",
+    "memory.swap.max": "0",
+    "pids.max": "64"
+  },
+  "systemctl": {
+    "argv": [
+      "systemctl",
+      "show",
+      "t196-local-r2-20261205T071825Z-9dc119dd.service",
+      "--property=CPUQuotaPerSecUSec",
+      "--property=MemoryMax",
+      "--property=MemorySwapMax",
+      "--property=TasksMax",
+      "--property=RuntimeMaxUSec",
+      "--property=User",
+      "--property=Group",
+      "--property=ControlGroup",
+      "--property=InvocationID"
+    ],
+    "exitCode": 0,
+    "stdout": "RuntimeMaxUSec=1min 30s\nControlGroup=/system.slice/t196-local-r2-20261205T071825Z-9dc119dd.service\nCPUQuotaPerSecUSec=500ms\nMemoryMax=402653184\nMemorySwapMax=0\nTasksMax=64\nUser=nobody\nGroup=nogroup\nInvocationID=90c667e866c1473da043ae572a809695\n",
+    "stderr": ""
+  },
+  "checks": {
+    "cpu50Percent": true,
+    "memory384MiB": true,
+    "swapZero": true,
+    "tasks64": true,
+    "runtime90s": true,
+    "configuredCpu50Percent": true,
+    "configuredMemory384MiB": true,
+    "configuredSwapZero": true,
+    "configuredTasks64": true,
+    "uidNobody": true,
+    "gidNogroup": true,
+    "serviceCgroupMatches": true,
+    "unitMatchesCgroup": true,
+    "cwdMatches": true
+  },
+  "memoryBefore": {
+    "memory.current": "10166272",
+    "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0",
+    "pids.current": "1",
+    "cpu.stat": "usage_usec 38700\nuser_usec 20917\nsystem_usec 17783\nnice_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0"
+  },
+  "verifiedBeforeAnyNodeCommand": true,
+  "verifiedAt": "2026-12-05T07:18:26.184658+00:00"
+}

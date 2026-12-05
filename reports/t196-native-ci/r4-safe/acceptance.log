@@ -1,0 +1,7 @@
+evidence=source-rebuild
+acceptance=passed
+reason=complete-native-sampling
+probe_exit_code=0
+arms=2
+entry-mode=normal; selftest-environment=absent
+desktop-control={"schemaVersion":1,"kind":"desktop-availability-control","state":"visible","userInteractive":true,"interactiveWindowStation":true,"defaultDesktop":true,"windowCreated":true,"exactWindowEnumerated":true,"windowVisible":true}

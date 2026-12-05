@@ -1,0 +1,5 @@
+evidence=source-rebuild
+acceptance=failed
+reason=child-failed
+probe_exit_code=0
+arms=2

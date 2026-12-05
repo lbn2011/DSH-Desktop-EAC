@@ -1,0 +1,97 @@
+{
+  "kind": "t196 local R3 preflight",
+  "capturedAt": "2026-12-05T07:40:21.318166+00:00",
+  "workspace": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window",
+  "head": "5c532967e7764592c21bc7c274026df0107fcb71",
+  "branch": "ci/first-window-native-20261205",
+  "sourceHashesBefore": {
+    "reports/t188-evidence/first-window-ab.mjs": {
+      "sha256": "4b843d38b3d41161abfb237b9192ec703d1108e62ea7671f2571490aef622ff7",
+      "bytes": 41274
+    },
+    "reports/t188-evidence/first-window-ab.selfcheck.mjs": {
+      "sha256": "4b792f5380a74d7042cb7de64a7883c4d4ad85b1f670b2040c1e7a050dff6507",
+      "bytes": 22440
+    },
+    "reports/t188-evidence/first-window-ab.review.selfcheck.mjs": {
+      "sha256": "6267e9d9ff27fd7b3beb882d4b071527f1485e7af4851837f5fc514be81d18a6",
+      "bytes": 8256
+    },
+    "reports/t188-evidence/windows-native-acceptance.mjs": {
+      "sha256": "7bc3e97997ab6da32dacc38f43d641491f0b1f19dff7793502312bc276ee17dd",
+      "bytes": 15322
+    },
+    "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs": {
+      "sha256": "47760d72be2698b362570a5d730af4d89a127ae779163ec9c3a798f3a8aeac60",
+      "bytes": 17668
+    },
+    "reports/t188-evidence/enum-top-level-windows.ps1": {
+      "sha256": "bc60dbd877a8418bef73c47ed2dc776943610d82281b9c4977645f3f6e86c3e8",
+      "bytes": 9045
+    },
+    ".github/workflows/windows-native-probe.yml": {
+      "sha256": "d26d69803edfc57bad7549ae8d610f358baa410bc86013c658e5ab45300344cc",
+      "bytes": 8638
+    },
+    "dsh-desktop/scripts/qt-artifacts.lock.json": {
+      "sha256": "b6395029d912c4a3882b6757286168e1a84c4ed2e14d0e81ecf57d5855539dba",
+      "bytes": 6099
+    }
+  },
+  "plannedCommands": [
+    [
+      "node",
+      "--check",
+      "reports/t188-evidence/first-window-ab.mjs"
+    ],
+    [
+      "node",
+      "--check",
+      "reports/t188-evidence/first-window-ab.selfcheck.mjs"
+    ],
+    [
+      "node",
+      "--check",
+      "reports/t188-evidence/first-window-ab.review.selfcheck.mjs"
+    ],
+    [
+      "node",
+      "--check",
+      "reports/t188-evidence/windows-native-acceptance.mjs"
+    ],
+    [
+      "node",
+      "--check",
+      "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs"
+    ],
+    [
+      "node",
+      "reports/t188-evidence/first-window-ab.mjs",
+      "--self-check"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-concurrency=1",
+      "reports/t188-evidence/first-window-ab.selfcheck.mjs",
+      "reports/t188-evidence/first-window-ab.review.selfcheck.mjs",
+      "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs"
+    ]
+  ],
+  "resourcePolicy": {
+    "CPUQuota": "50%",
+    "cpu.max": "50000 100000",
+    "MemoryMax": "384M",
+    "MemorySwapMax": "0",
+    "TasksMax": "64",
+    "RuntimeMaxSec": "90",
+    "User": "nobody",
+    "Group": "nogroup",
+    "cwd": "/data/EAC-Desktop/.worktrees/eac/t196-native-first-window",
+    "lock": "/data/qt-phase3/logs/verify.lock",
+    "verification": "inside unique service before any Node command; nonblocking same-inode lock probe must fail as held"
+  },
+  "strictPreservationRequired": true,
+  "runnerSha256": "615798cd09301ca07db6f9862b48e7cd512a9384af5d55c3aa57bea30abfde93",
+  "testsStarted": false
+}

@@ -1,0 +1,1 @@
+$ node --check reports/t188-evidence/first-window-ab.mjs

@@ -1,0 +1,6 @@
+evidence=source-rebuild
+acceptance=failed
+reason=child-failed
+probe_exit_code=0
+arms=2
+desktop-control={"schemaVersion":1,"kind":"desktop-availability-control","state":"visible","userInteractive":true,"interactiveWindowStation":true,"defaultDesktop":true,"windowCreated":true,"exactWindowEnumerated":true,"windowVisible":true}

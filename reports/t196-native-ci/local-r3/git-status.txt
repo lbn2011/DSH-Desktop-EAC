@@ -1,0 +1,20 @@
+## ci/first-window-native-20261205...eac-fork/ci/first-window-native-20261205
+ M reports/t188-evidence/windows-native-acceptance.mjs
+ M reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
+ M reports/t196-native-first-window-ci.md
+?? reports/t196-local-r2-results.md
+?? reports/t196-native-ci/git-submodule-helper-v2.56.1.c
+?? reports/t196-native-ci/local-r2/
+?? reports/t196-native-ci/local-r3/
+?? reports/t196-native-ci/r0-jobs.json
+?? reports/t196-native-ci/r1-jobs-initial.json
+?? reports/t196-native-ci/r1-run-initial.json
+?? reports/t196-native-ci/r1-safe/
+?? reports/t196-native-ci/r2-artifacts.json
+?? reports/t196-native-ci/r2-jobs-final.json
+?? reports/t196-native-ci/r2-jobs-initial.json
+?? reports/t196-native-ci/r2-run-final.json
+?? reports/t196-native-ci/r2-run-initial.json
+?? reports/t196-native-ci/r2-safe/
+?? reports/t196-native-ci/static-review.md
+?? reports/t196-native-ci/windows-rounds.md

@@ -1,0 +1,24 @@
+diff --git a/reports/t196-native-first-window-ci.md b/reports/t196-native-first-window-ci.md
+index 57a87cf..ac14130 100644
+--- a/reports/t196-native-first-window-ci.md
++++ b/reports/t196-native-first-window-ci.md
+@@ -1,6 +1,6 @@
+ # t196 — Windows 原生首窗测试恢复
+ 
+-日期：2026-12-05（Asia/Shanghai）。状态：准备执行；尚无本轮 Windows 原生结论。
++日期：2026-12-05（Asia/Shanghai）。状态：执行中。Windows R0/R1 的前置失败已留证；R2 首次状态采样确认 Windows 探针自检、锁定源码检出与身份校验均成功，正在进入 Qt 构建和原生窗口观测。尚无本轮窗口状态结论。
+ 
+ ## 目标与操作范围
+ 
+@@ -44,7 +44,9 @@ GitHub 触发规则参考：[工作流事件](https://docs.github.com/en/actions
+ 
+ ## 本轮测试与结果
+ 
+-- 本地：独立子代理负责资源限额校验、现有定向检查及逐轮记录；执行记录见原任务中的 `reports/t196-first-window-resume-results.md`（完成后补齐引用和结果）。
+-- Windows：静态复核与发布范围检查通过后推送独立测试分支，与受限本地轮次并行。Windows 作业先执行相同探针自检，失败即停止后续构建；后续追加实际 commit、run URL、各步骤结果、失败原因及窗口状态，不预填通过。
++- 原任务本地复测：独立子代理完成资源硬限额校验，7/7 命令退出 0、55/55 测试通过；[正式记录及证据](<../../t194-probe-pid-r4/reports/t196-first-window-resume-results.md>)保留首次权限拒绝与成功重试的边界。这是 Linux/Node 26.13.1 自检，不能替代 Windows/Node 22 或原生窗口证据。新分支的 fixture 路径修正另由测试代理复验。
++- Windows 逐轮记录由独立复核代理根据真实 run JSON、失败日志和安全 artifact 维护。R0 `bbbe29a5ff4e84c21f3be1e07f40ee72ec0be35c` 在 Git 子模块映射清理时失败；R1 `3b852469f1dfbb698f30df26034db2e6b6d2923b` 修复检出后，在 fixture 的 Windows `--import` 路径上失败，两轮均未运行 Qt 首窗采样。
++- R2 `5c532967e7764592c21bc7c274026df0107fcb71` 仅将两个自检 fixture 的 `--import` 参数转换为 `file:` URL。[实际 run](https://github.com/lbn2011/DSH-Desktop-EAC/actions/runs/47492508755) 首次状态采样时，探针自检、精确源码检出与身份校验均成功，Qt SDK 安装中。此处不预填窗口状态或通过结论。
++- [独立静态复核](<t196-native-ci/static-review.md>)记录触发隔离、公开精确提交检出以及证据能力的边界；它没有代替 Windows 执行。
+ 
+ 未在本机执行 Qt 构建或依赖安装，未修改当前 GUI 服务。

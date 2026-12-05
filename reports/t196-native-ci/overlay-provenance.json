@@ -1,0 +1,54 @@
+{
+  "baseCommit": "06dff419c671a0826f94c87106fa0973c45db8ba",
+  "sourceWorktree": "/data/EAC-Desktop/.worktrees/eac/t194-probe-pid-r4",
+  "files": [
+    {
+      "path": "reports/t188-evidence/enum-top-level-windows.ps1",
+      "sha256": "bc60dbd877a8418bef73c47ed2dc776943610d82281b9c4977645f3f6e86c3e8"
+    },
+    {
+      "path": "reports/t188-evidence/first-window-ab.mjs",
+      "sha256": "4b843d38b3d41161abfb237b9192ec703d1108e62ea7671f2571490aef622ff7"
+    },
+    {
+      "path": "reports/t188-evidence/first-window-ab.selfcheck.mjs",
+      "sha256": "4b792f5380a74d7042cb7de64a7883c4d4ad85b1f670b2040c1e7a050dff6507"
+    },
+    {
+      "path": "reports/t188-windows-first-window-ab-probe.md",
+      "sha256": "d6bd806eb6e9ba5e290700763155e225902f665bb581fff9b2dfd7750a7421f1"
+    },
+    {
+      "path": ".github/workflows/windows-native-probe.yml",
+      "sha256": "415ccd8a447dfa794a466b97bda4737589d00e17cd3cbbdce544ebbdf40544a4"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-12-04-windows-native-probe.md",
+      "sha256": "63c524a526f8d2ee52d4742c93a80bede89d6d1d99a73fc25b6f032181b35467"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-12-04-windows-native-probe.md",
+      "sha256": "cca6f2718ff4b2630762a391d9d1b116e91248f765433326e4ee4709a655e312"
+    },
+    {
+      "path": "reports/t188-evidence/first-window-ab.review.selfcheck.mjs",
+      "sha256": "7b1df1355a7bc0657c190f77106ff4d5f434386e80108788c35ee59ccb5c4e64"
+    },
+    {
+      "path": "reports/t188-evidence/windows-native-acceptance.mjs",
+      "sha256": "4faab5d35f060130fa3692c55c6e41db834af2f91716cdded5305dab565c8c72"
+    },
+    {
+      "path": "reports/t188-evidence/windows-native-acceptance.selfcheck.mjs",
+      "sha256": "0c1cead7c6bffa6897222f8aeb389f07ac0b1be8066487c1716be0a3902c1132"
+    },
+    {
+      "path": "reports/t194-probe-review-results.md",
+      "sha256": "9a5aeeae0822ba2ac27e74039d5dfd119951d04fe4970dcfc8353b260bc7e0c1"
+    },
+    {
+      "path": "reports/t195-windows-native-ci-results.md",
+      "sha256": "dbfd3b97fbc1f55771835ece2a8b9f2119cc79689eaadf7101d29228ff8af014"
+    }
+  ]
+}

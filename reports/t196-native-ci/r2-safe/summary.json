@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "evidenceKind": "source-rebuild",
+  "acceptance": "failed",
+  "reason": "child-failed",
+  "sourceCommit": "1991826503f066ed26ab514bb6464ac24e090f0b",
+  "eacCommit": "5c532967e7764592c21bc7c274026df0107fcb71",
+  "executableSha256": "4b0d5bab1fcf854712f5645b61d01d50f2003680db1cc14ba36ec1955d4b63a0",
+  "qtVersion": "6.7.3",
+  "nodeVersion": "22.19.0",
+  "probeExitCode": 0,
+  "arms": [
+    {
+      "arm": "windowsHide:true",
+      "exitCode": 3,
+      "killedAfterObservation": false,
+      "enumeratorAvailable": true,
+      "samplesTruncated": false,
+      "samplesTaken": 10,
+      "windowCount": 85,
+      "treeTruncated": false,
+      "enumeratorDepth": 6,
+      "maxClassCounts": {
+        "qtMain": 0,
+        "qtAux": 1,
+        "console": 1,
+        "unclassified": 83
+      },
+      "firstQtMainMs": null,
+      "mainWindowFirstState": "absent",
+      "mainWindowLastState": "absent"
+    },
+    {
+      "arm": "windowsHide:false",
+      "exitCode": 3,
+      "killedAfterObservation": false,
+      "enumeratorAvailable": true,
+      "samplesTruncated": false,
+      "samplesTaken": 13,
+      "windowCount": 85,
+      "treeTruncated": false,
+      "enumeratorDepth": 6,
+      "maxClassCounts": {
+        "qtMain": 0,
+        "qtAux": 1,
+        "console": 1,
+        "unclassified": 83
+      },
+      "firstQtMainMs": null,
+      "mainWindowFirstState": "absent",
+      "mainWindowLastState": "absent"
+    }
+  ]
+}
