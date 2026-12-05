@@ -224,12 +224,20 @@ jobs:
           EAC_COMMIT: ${{ github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
+          # Qt's entry selector tests presence, including an empty value. Compare
+          # the legacy clear with removal, exposing only this fixed boolean.
           [Environment]::SetEnvironmentVariable('DSH_QT_HOST_SELFTEST', $null, 'Process')
+          node -e "console.log('legacy-selftest-key-present=' + Object.keys(process.env).some(key => key.toUpperCase() === 'DSH_QT_HOST_SELFTEST'))"
+          if ($LASTEXITCODE -ne 0) { throw 'native-entry-environment-audit-failed' }
+          Remove-Item -LiteralPath Env:DSH_QT_HOST_SELFTEST -ErrorAction SilentlyContinue
+          node -e "const present = Object.keys(process.env).some(key => key.toUpperCase() === 'DSH_QT_HOST_SELFTEST'); console.log('normal-selftest-key-present=' + present); if (present) process.exitCode = 1"
+          if ($LASTEXITCODE -ne 0) { throw 'native-entry-selftest-key-still-present' }
           $exe = Join-Path $env:RUNNER_TEMP 'native-probe-runtime/dsh-qt-app.exe'
           $raw = Join-Path $env:RUNNER_TEMP 'native-probe-raw'
           $safe = Join-Path $env:RUNNER_TEMP 'native-probe-safe'
           node reports/t188-evidence/windows-native-acceptance.mjs run --exe $exe --raw-dir $raw --safe-dir $safe --source-commit $env:SOURCE_COMMIT --eac-commit $env:EAC_COMMIT
           $probeCode = $LASTEXITCODE
+          Add-Content -LiteralPath (Join-Path $safe 'acceptance.log') -Value 'entry-mode=normal; selftest-environment=absent' -Encoding utf8
           $controlFile = Join-Path $raw 'desktop-control.safe.json'
           if (Test-Path -LiteralPath $controlFile -PathType Leaf) {
             $controlLine = (Get-Content -LiteralPath $controlFile -Raw).Trim()
