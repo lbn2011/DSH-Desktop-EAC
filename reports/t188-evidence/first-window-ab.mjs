@@ -50,7 +50,15 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir, tmpdir } from 'node:os';
 
-export const PROBE_SCHEMA_VERSION = 2;
+export const PROBE_SCHEMA_VERSION = 3;
+
+/**
+ * Descendant depth the enumerator is asked for. The probe never enumerates an
+ * unbounded tree: it asks for a fixed depth and records whether the answer hit
+ * that bound, so a GUI process deeper than the limit is reported as "cannot be
+ * excluded" instead of "no window" (t193 F3).
+ */
+export const DEFAULT_TREE_DEPTH = 6;
 
 /** The three pipes the delivered launcher opens. */
 export const STDIO = ['pipe', 'pipe', 'pipe'];
@@ -197,6 +205,31 @@ export function relevantPids(snapshot, childPid) {
   return pids;
 }
 
+/** Normalize a reported decimal/hex owner handle; missing or invalid is unknown. */
+export function ownerHandleOf(window) {
+  const raw = window?.ownerHandle;
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'number' && !Number.isSafeInteger(raw)) return null;
+  const text = String(raw).trim();
+  if (!/^(?:-?\d+|0x[0-9a-f]+)$/i.test(text)) return null;
+  return BigInt(text).toString(10);
+}
+
+/** True only when the snapshot positively says GW_OWNER returned NULL. */
+export function ownerIsAbsent(window) {
+  return ownerHandleOf(window) === '0';
+}
+
+/**
+ * The probe directly spawns --exe, so only child.pid identifies the GUI under
+ * test. A descendant's depth or executable name does not establish identity.
+ * Descendant windows remain evidence, but never become main-window candidates.
+ */
+export function resolveAppPids({ childPid } = {}) {
+  const pid = Number(childPid);
+  return new Set(Number.isSafeInteger(pid) && pid > 0 ? [pid] : []);
+}
+
 function sameClass(className, candidates) {
   const upper = String(className ?? '').toUpperCase();
   return candidates.some((candidate) => candidate.toUpperCase() === upper);
@@ -207,8 +240,7 @@ function sameClass(className, candidates) {
  * windows, console windows and everything the probe cannot identify.
  *
  * The main window is one exact class (`Qt<digits>QWindowIcon`), owned by no one
- * (a top-level window has no GW_OWNER) and owned by a process inside the probed
- * tree. Anything else is recorded where it belongs instead of being promoted:
+ * (GW_OWNER is NULL) and belongs to the exact process spawned by this probe. Anything else is recorded where it belongs instead of being promoted:
  * helper classes to `qtAux`, unknown classes and windows of foreign processes to
  * `unclassified`. Nothing is filtered out for being hidden: a hidden main window
  * is exactly what candidate A predicts.
@@ -218,6 +250,7 @@ export function classifyWindows(windows, { childPid, pids = [], processes = [] }
   const tree = new Set([child]);
   for (const pid of pids ?? []) tree.add(Number(pid));
   for (const proc of processes ?? []) tree.add(Number(proc.pid));
+  const app = resolveAppPids({ childPid: child });
 
   const result = { qtMain: [], qtAux: [], console: [], unclassified: [] };
   const keep = (window, role, reason) => ({ ...window, role, reason });
@@ -225,7 +258,6 @@ export function classifyWindows(windows, { childPid, pids = [], processes = [] }
   for (const window of windows ?? []) {
     const pid = Number(window.pid);
     const className = String(window.className ?? '');
-    const ownerPid = Number(window.ownerPid ?? 0);
 
     if (sameClass(className, CONSOLE_WINDOW_CLASSES)) {
       result.console.push(keep(window, 'console', 'console-class'));
@@ -237,8 +269,23 @@ export function classifyWindows(windows, { childPid, pids = [], processes = [] }
       continue;
     }
     if (QT_MAIN_WINDOW_CLASS.test(className)) {
-      if (ownerPid === 0) result.qtMain.push(keep(window, 'qtMain', 'main-class'));
-      else result.qtAux.push(keep(window, 'qtAux', 'owned-window'));
+      const owner = ownerHandleOf(window);
+      if (owner === null) {
+        // No owner field: the snapshot cannot prove the window is top-level.
+        result.unclassified.push(keep(window, 'unclassified', 'owner-unknown'));
+        continue;
+      }
+      if (owner !== '0') {
+        result.qtAux.push(keep(window, 'qtAux', 'owned-window'));
+        continue;
+      }
+      if (!app.has(pid)) {
+        // Right class, no owner, inside the tree — but not a process the probe
+        // can bind to what it spawned. Recorded, never promoted.
+        result.unclassified.push(keep(window, 'unclassified', 'unresolved-identity'));
+        continue;
+      }
+      result.qtMain.push(keep(window, 'qtMain', 'main-class'));
       continue;
     }
     if (QT_HELPER_WINDOW_CLASS.test(className) || sameClass(className, QT_AUX_WINDOW_CLASSES)) {
@@ -255,17 +302,57 @@ export function classifyWindows(windows, { childPid, pids = [], processes = [] }
  *
  * `uncertain` is a real answer: two windows that both satisfy the main-window
  * predicate mean the probe cannot pick one, and a probe that picks one anyway
- * invents evidence.
+ * invents evidence. The same goes for a main-class window owned by a process the
+ * probe cannot bind to what it spawned, for a process tree that hit the depth
+ * limit, and for an enumerator that saw no top-level windows at all (the probe is
+ * then looking at the wrong window station or desktop, not at an app without a
+ * window).
  */
 export function mainWindowVerdict(windows, options = {}) {
   const groups = classifyWindows(windows, options);
   const candidates = groups.qtMain.map((window) => ({ ...window, responsiveness: responsiveness(window) }));
+  const unresolved = groups.unclassified.filter(
+    (window) => window.reason === 'unresolved-identity' || window.reason === 'owner-unknown',
+  );
+  const treeTruncated = options.treeTruncated === true;
+  const rawCount = options.windowCount;
+  const windowCount = rawCount === undefined || rawCount === null ? null : Number(rawCount);
+
+  if (windowCount === 0) {
+    // An empty station is an environment fact, not an application fact: the
+    // enumerator runs in the caller's window station and desktop, so zero
+    // top-level windows means the probe cannot see the desktop the app is on.
+    return {
+      state: 'uncertain',
+      count: 0,
+      candidates: [],
+      reason: 'environment-suspect: the enumerator saw no top-level windows at all, so the window station or desktop under observation is probably not the one the app is on',
+    };
+  }
+  if (unresolved.length > 0) {
+    return {
+      state: 'uncertain',
+      count: candidates.length,
+      candidates,
+      reason: `${unresolved.length} main-class window(s) belong to a process the probe cannot bind to the process it spawned (${unresolved
+        .map((window) => `${window.className}@${window.pid}`)
+        .join(', ')}); identity unresolved`,
+    };
+  }
   if (candidates.length === 0) {
+    if (treeTruncated) {
+      return {
+        state: 'uncertain',
+        count: 0,
+        candidates: [],
+        reason: 'no candidate, but the process tree hit the enumeration depth limit, so a GUI process below the limit cannot be excluded',
+      };
+    }
     return {
       state: 'absent',
       count: 0,
       candidates: [],
-      reason: 'no window matches the Qt main-window predicate (class Qt<digits>QWindowIcon, no owner, in the probed tree)',
+      reason: 'no window matches the Qt main-window predicate (class Qt<digits>QWindowIcon, no owner, owned by the spawned PID)',
     };
   }
   if (candidates.length > 1) {
@@ -312,6 +399,7 @@ function compactWindow(window, roots) {
     className: String(window.className ?? ''),
     title: redactLine(window.title ?? '', { roots }),
     visible: Boolean(window.visible),
+    ownerHandle: ownerHandleOf(window),
     ownerPid: Number(window.ownerPid ?? 0),
     role: String(window.role ?? ''),
     reason: String(window.reason ?? ''),
@@ -334,16 +422,33 @@ export function runEnumerator({
   timeoutMs = 30_000,
   platform = process.platform,
   roots = [],
+  depth = DEFAULT_TREE_DEPTH,
 } = {}) {
   if (platform !== 'win32') return { available: false, reason: 'not-windows', platform };
   if (!scriptPath || !existsSync(scriptPath)) {
     return { available: false, reason: 'enumerator-missing', scriptPath: basename(String(scriptPath ?? '')) };
   }
-  const result = spawnSync(
-    powershell,
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-RootPid', String(rootPid)],
-    { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
-  );
+  const depthLimit = Number(depth);
+  const args = [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    scriptPath,
+    '-RootPid',
+    String(rootPid),
+  ];
+  // Ask for a bounded depth explicitly: the probe must not inherit whatever
+  // default the script happens to carry, and it has to know the bound to report
+  // truncation honestly (t193 F3).
+  if (Number.isFinite(depthLimit)) args.push('-Depth', String(depthLimit));
+  const result = spawnSync(powershell, args, {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (result.error) {
     return { available: false, reason: 'powershell-unavailable', detail: redactLine(result.error.message, { roots }) };
   }
@@ -357,7 +462,35 @@ export function runEnumerator({
   }
   try {
     const parsed = JSON.parse(result.stdout);
-    return { available: true, ...parsed };
+    if (!parsed || Array.isArray(parsed) || parsed.schemaVersion !== PROBE_SCHEMA_VERSION ||
+        parsed.rootPid !== Number(rootPid) || parsed.depthLimit !== depthLimit ||
+        typeof parsed.treeTruncated !== 'boolean' || !Array.isArray(parsed.processes) ||
+        !Array.isArray(parsed.windows) || !Number.isSafeInteger(parsed.windowCount) ||
+        parsed.windowCount < 0 || parsed.windowCount !== parsed.windows.length ||
+        parsed.processes.some((proc) => !proc || !Number.isSafeInteger(proc.pid) || proc.pid <= 0 ||
+          !Number.isInteger(proc.depth) || proc.depth < 0) ||
+        parsed.windows.some((window) => !window || !Number.isSafeInteger(window.pid) || window.pid <= 0 ||
+          typeof window.visible !== 'boolean' || typeof window.className !== 'string' ||
+          window.className.trim().length === 0)) {
+      return { available: false, reason: 'invalid-snapshot' };
+    }
+    const processes = parsed.processes;
+    const deepest = processes.reduce((max, proc) => Math.max(max, Number(proc.depth ?? 0)), 0);
+    const truncated =
+      parsed.treeTruncated === true || (Number.isFinite(depthLimit) && deepest >= depthLimit);
+    const windowCount = Number.isFinite(Number(parsed.windowCount))
+      ? Number(parsed.windowCount)
+      : Array.isArray(parsed.windows)
+        ? parsed.windows.length
+        : null;
+    return {
+      ...parsed,
+      available: true,
+      depth: Number.isFinite(depthLimit) ? depthLimit : null,
+      deepestDepth: deepest,
+      windowCount,
+      treeTruncated: truncated,
+    };
   } catch (error) {
     return { available: false, reason: 'json-parse', detail: redactLine(error.message, { roots }) };
   }
@@ -420,6 +553,13 @@ export async function runArm({
     samples: [],
     firstSeen: { qtMain: null, qtAux: null, console: null, unclassified: null },
     mainWindow: { firstState: null, lastState: null, states: [] },
+    // Partial-evidence bookkeeping: `samplesTruncated` says the run lost its
+    // enumerator before the hold window ended, so `mainWindowLastState` must not
+    // be read as the state at the end of the run (t193 F5).
+    samplesTruncated: false,
+    windowCount: null,
+    treeTruncated: null,
+    enumeratorDepth: null,
     child: null,
     stdout: { bytes: 0, head: '' },
     stderr: { bytes: 0, lines: [], truncated: false },
@@ -480,22 +620,40 @@ export async function runArm({
       record.enumerator = { available: false, reason: 'disabled' };
       break;
     }
-    const snapshot = runEnumerator({ rootPid: childPid, scriptPath: enumerator.scriptPath, powershell: enumerator.powershell, roots });
+    const snapshot = runEnumerator({ rootPid: childPid, scriptPath: enumerator.scriptPath, powershell: enumerator.powershell, roots, depth: enumerator.depth ?? DEFAULT_TREE_DEPTH });
     const tMs = Date.now() - startedAt;
     if (!snapshot.available) {
+      // Losing the enumerator mid-run is evidence in its own right: everything
+      // sampled so far stands, but the window is now partial and a "last state"
+      // taken from it would read as an observation of the end of the run.
       record.enumerator = snapshot;
+      if (record.samples.length > 0) record.samplesTruncated = true;
+      record.mainWindow.lastState = null;
       break;
     }
+    record.enumerator = { available: true, schemaVersion: snapshot.schemaVersion, depth: snapshot.depth };
     const pids = relevantPids(snapshot, childPid);
     const processes = snapshot.processes ?? [];
-    const groups = classifyWindows(snapshot.windows, { childPid, pids, processes });
-    const verdict = mainWindowVerdict(snapshot.windows, { childPid, pids, processes });
+    const options = {
+      childPid,
+      pids,
+      processes,
+      treeTruncated: snapshot.treeTruncated === true,
+      windowCount: snapshot.windowCount ?? null,
+    };
+    const groups = classifyWindows(snapshot.windows, options);
+    const verdict = mainWindowVerdict(snapshot.windows, options);
+    record.windowCount = snapshot.windowCount ?? null;
+    record.treeTruncated = snapshot.treeTruncated === true;
+    record.enumeratorDepth = snapshot.depth ?? null;
     if (!record.mainWindow.firstState) record.mainWindow.firstState = verdict.state;
     record.mainWindow.lastState = verdict.state;
     if (!record.mainWindow.states.includes(verdict.state)) record.mainWindow.states.push(verdict.state);
     const sample = {
       tMs,
       processes,
+      windowCount: snapshot.windowCount ?? null,
+      treeTruncated: snapshot.treeTruncated === true,
       verdict: { state: verdict.state, count: verdict.count, reason: verdict.reason },
       qtMain: [],
       qtAux: [],
@@ -646,15 +804,16 @@ function selfCheck() {
   check('windowsHide true arm is true', arms.hide.windowsHide === true && arms.show.windowsHide === false);
 
   const windows = [
-    { hwnd: '1', pid: 100, className: 'Qt652QWindowIcon', title: 'EAC', visible: true },
-    { hwnd: '2', pid: 100, className: 'Intermediate D3D Window', title: '', visible: false },
-    { hwnd: '3', pid: 200, processName: 'conhost.exe', className: 'ConsoleWindowClass', title: 'EAC console', visible: true },
-    { hwnd: '4', pid: 999, className: 'Progman', title: 'Program Manager', visible: true },
-    { hwnd: '5', pid: 100, className: 'SomeFutureQtClass', title: 'x', visible: false },
+    { hwnd: '1', pid: 100, className: 'Qt652QWindowIcon', title: 'EAC', visible: true, ownerHandle: '0' },
+    { hwnd: '2', pid: 100, className: 'Intermediate D3D Window', title: '', visible: false, ownerHandle: '0' },
+    { hwnd: '3', pid: 200, processName: 'conhost.exe', className: 'ConsoleWindowClass', title: 'EAC console', visible: true, ownerHandle: '0' },
+    { hwnd: '4', pid: 999, className: 'Progman', title: 'Program Manager', visible: true, ownerHandle: '0' },
+    { hwnd: '5', pid: 100, className: 'SomeFutureQtClass', title: 'x', visible: false, ownerHandle: '0' },
   ];
   const tree = [
-    { pid: 100, parentPid: 1, name: 'node.exe', depth: 1 },
-    { pid: 101, parentPid: 100, name: 'dsh-qt-app.exe', depth: 2 },
+    { pid: 100, parentPid: 1, name: 'node.exe', depth: 0 },
+    { pid: 101, parentPid: 100, name: 'dsh-qt-app.exe', depth: 1 },
+    { pid: 102, parentPid: 101, name: 'qt-helper.exe', depth: 2 },
   ];
   const groups = classifyWindows(windows, { childPid: 100, pids: new Set([100, 200]), processes: tree });
   check('qt main window classified', groups.qtMain.some((w) => w.hwnd === '1'));
@@ -664,13 +823,20 @@ function selfCheck() {
   check('unknown class is unclassified, not qt main', groups.unclassified.some((w) => w.hwnd === '5' && w.reason === 'unknown-class'));
   check('unknown class never reaches qtMain', !groups.qtMain.some((w) => w.hwnd === '5'));
   check('hidden qt main window is not dropped', mainWindowVerdict([
-    { hwnd: '6', pid: 101, className: 'Qt652QWindowIcon', visible: false, ownerPid: 0 },
-    { hwnd: '7', pid: 101, className: 'Qt652QWindowToolTip', visible: true, ownerPid: 0 },
-  ], { childPid: 100, processes: tree }).state === 'hidden');
+    { hwnd: '6', pid: 101, className: 'Qt652QWindowIcon', visible: false, ownerHandle: '0' },
+    { hwnd: '7', pid: 101, className: 'Qt652QWindowToolTip', visible: true, ownerHandle: '0' },
+  ], { childPid: 101, processes: tree }).state === 'hidden');
   check('two main candidates are uncertain', mainWindowVerdict([
-    { hwnd: '8', pid: 101, className: 'Qt652QWindowIcon', visible: true, ownerPid: 0 },
-    { hwnd: '9', pid: 101, className: 'Qt652QWindowIcon', visible: true, ownerPid: 0 },
+    { hwnd: '8', pid: 101, className: 'Qt652QWindowIcon', visible: true, ownerHandle: '0' },
+    { hwnd: '9', pid: 101, className: 'Qt652QWindowIcon', visible: true, ownerHandle: '0' },
+  ], { childPid: 101, processes: tree }).state === 'uncertain');
+  check('a main window of an unbound process is uncertain', mainWindowVerdict([
+    { hwnd: '12', pid: 102, className: 'Qt652QWindowIcon', visible: true, ownerHandle: '0' },
   ], { childPid: 100, processes: tree }).state === 'uncertain');
+  check('a window with an owner handle is not the main window', classifyWindows([
+    { hwnd: '13', pid: 101, className: 'Qt652QWindowIcon', visible: true, ownerHandle: '328' },
+  ], { childPid: 100, processes: tree }).qtMain.length === 0);
+  check('an empty station is uncertain, not absent', mainWindowVerdict([], { childPid: 100, processes: tree, windowCount: 0 }).state === 'uncertain');
   check('responsiveness never claims paint', responsiveness({ hung: true, responsive: false }).painting === 'unknown');
 
   const redacted = redactLine('open /home/x/app/qml/main.qml failed token=abc123 deadbeefdeadbeefdeadbeefdeadbeef', { roots: ['/home/x'] });
@@ -793,8 +959,13 @@ async function main(argv) {
       consoleSeen: Boolean(record.firstSeen.console),
       unclassifiedSeen: Boolean(record.firstSeen.unclassified),
       mainWindowFirstState: record.mainWindow.firstState,
-      mainWindowLastState: record.mainWindow.lastState,
+      mainWindowLastState: record.samplesTruncated ? null : record.mainWindow.lastState,
       mainWindowStates: record.mainWindow.states,
+      samplesTruncated: Boolean(record.samplesTruncated),
+      samplesTaken: record.samples.length,
+      windowCount: record.windowCount,
+      treeTruncated: record.treeTruncated,
+      enumeratorDepth: record.enumeratorDepth,
       exitCode: record.child?.exitCode ?? null,
       enumeratorAvailable: Boolean(record.enumerator?.available),
       enumeratorReason: record.enumerator?.available ? null : record.enumerator?.reason ?? null,
@@ -806,9 +977,9 @@ async function main(argv) {
   }
   process.stdout.write(`${JSON.stringify(payload.verdicts, null, 2)}\n`);
 
-  const unavailable = records.every((record) => !record.enumerator?.available);
+  const unavailable = records.some((record) => !record.enumerator?.available || record.samplesTruncated);
   if (options.requireEnumerator && unavailable) {
-    process.stderr.write('enumerator unavailable on this host: no window evidence was collected\n');
+    process.stderr.write('enumerator unavailable or sampling incomplete for at least one arm: no complete A/B window evidence was collected\n');
     return 3;
   }
   return 0;

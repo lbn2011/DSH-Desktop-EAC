@@ -1,0 +1,170 @@
+name: Windows native first-window probe
+
+on:
+  workflow_dispatch:
+  # Bootstrap this new workflow on the explicitly requested fork test branch.
+  # workflow_dispatch is unavailable until a workflow exists on the default branch.
+  push:
+    branches: ['ci/first-window-native-20261205']
+    paths:
+      - '.github/workflows/windows-native-probe.yml'
+      - 'reports/t188-evidence/**'
+      - 'dsh-desktop/scripts/qt-artifacts.lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-probe:
+    if: github.repository == 'lbn2011/DSH-Desktop-EAC'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      QT_QPA_PLATFORM: windows
+      QT_QUICK_BACKEND: software
+    steps:
+      - name: Checkout probe and source lock
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # These fixed files remain useful when Qt setup, build or deployment fails.
+      # Raw native records are never placed in this directory.
+      - name: Initialize safe failure evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $safe = Join-Path $env:RUNNER_TEMP 'native-probe-safe'
+          New-Item -ItemType Directory -Force -Path $safe | Out-Null
+          @{
+            schemaVersion = 1
+            evidenceKind = 'source-rebuild'
+            acceptance = 'failed'
+            reason = 'native-stage-not-completed'
+            arms = @()
+          } | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $safe 'summary.json')
+          @('evidence=source-rebuild', 'acceptance=failed', 'reason=native-stage-not-completed', 'arms=0') |
+            Set-Content -Encoding utf8 (Join-Path $safe 'acceptance.log')
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+
+      - name: Check probe syntax and behavior
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(
+            'reports/t188-evidence/first-window-ab.mjs',
+            'reports/t188-evidence/first-window-ab.selfcheck.mjs',
+            'reports/t188-evidence/first-window-ab.review.selfcheck.mjs',
+            'reports/t188-evidence/windows-native-acceptance.mjs',
+            'reports/t188-evidence/windows-native-acceptance.selfcheck.mjs'
+          )
+          foreach ($file in $files) {
+            node --check $file
+            if ($LASTEXITCODE -ne 0) { throw 'probe-syntax-failed' }
+          }
+          node reports/t188-evidence/first-window-ab.mjs --self-check
+          if ($LASTEXITCODE -ne 0) { throw 'probe-self-check-failed' }
+          node --test --test-concurrency=1 reports/t188-evidence/first-window-ab.selfcheck.mjs reports/t188-evidence/first-window-ab.review.selfcheck.mjs reports/t188-evidence/windows-native-acceptance.selfcheck.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'probe-tests-failed' }
+
+      - name: Read locked source identity
+        id: pin
+        run: |
+          node reports/t188-evidence/windows-native-acceptance.mjs pin --lock dsh-desktop/scripts/qt-artifacts.lock.json
+          if ($LASTEXITCODE -ne 0) { throw 'source-pin-failed' }
+
+      - name: Checkout exactly the locked Qt host source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pin.outputs.repository }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: native-source
+          persist-credentials: false
+
+      - name: Verify source checkout
+        env:
+          EXPECTED_COMMIT: ${{ steps.pin.outputs.commit }}
+        run: |
+          $actual = git -C native-source rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_COMMIT) { throw 'source-checkout-mismatch' }
+
+      - name: Install the pinned Qt SDK
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          host: windows
+          target: desktop
+          arch: win64_msvc2019_64
+          dir: ${{ runner.temp }}/native-probe-qt
+          cache: true
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build native Qt host only
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath $env:QT_ROOT_DIR -PathType Container)) { throw 'qt-sdk-missing' }
+          $source = Join-Path $env:GITHUB_WORKSPACE 'native-source'
+          $build = Join-Path $env:RUNNER_TEMP 'native-probe-build'
+          cmake -S $source -B $build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DDSH_QT_WEBENGINE=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'native-configure-failed' }
+          cmake --build $build --config Release --target dsh-qt-app --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'native-build-failed' }
+
+      - name: Deploy Qt and QML runtime for this runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:RUNNER_TEMP 'native-probe-runtime'
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+          $built = Join-Path $env:RUNNER_TEMP 'native-probe-build/Release/dsh-qt-app.exe'
+          $exe = Join-Path $runtime 'dsh-qt-app.exe'
+          Copy-Item -LiteralPath $built -Destination $exe
+          $deploy = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
+          $qml = Join-Path $env:GITHUB_WORKSPACE 'native-source/qml'
+          & $deploy --release --qmldir $qml --dir $runtime $exe
+          if ($LASTEXITCODE -ne 0) { throw 'qt-deployment-failed' }
+          foreach ($relative in @('dsh-qt-app.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Qml.dll', 'Qt6Quick.dll', 'platforms/qwindows.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $runtime $relative) -PathType Leaf)) { throw 'qt-runtime-incomplete' }
+          }
+          foreach ($relative in @('qml/QtQuick', 'qml/QtQuick/Controls', 'qml/QtQuick/Layouts')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $runtime $relative) -PathType Container)) { throw 'qml-runtime-incomplete' }
+          }
+
+      - name: Run actual PowerShell and Win32 A/B sampling
+        timeout-minutes: 3
+        env:
+          SOURCE_COMMIT: ${{ steps.pin.outputs.commit }}
+          EAC_COMMIT: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Environment]::SetEnvironmentVariable('DSH_QT_HOST_SELFTEST', $null, 'Process')
+          $exe = Join-Path $env:RUNNER_TEMP 'native-probe-runtime/dsh-qt-app.exe'
+          $raw = Join-Path $env:RUNNER_TEMP 'native-probe-raw'
+          $safe = Join-Path $env:RUNNER_TEMP 'native-probe-safe'
+          node reports/t188-evidence/windows-native-acceptance.mjs run --exe $exe --raw-dir $raw --safe-dir $safe --source-commit $env:SOURCE_COMMIT --eac-commit $env:EAC_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'native-acceptance-failed' }
+
+      - name: Upload safe evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/native-probe-safe/summary.json
+            ${{ runner.temp }}/native-probe-safe/acceptance.log
+          if-no-files-found: error
+          retention-days: 3

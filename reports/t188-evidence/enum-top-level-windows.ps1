@@ -11,7 +11,14 @@ no visible window", and `MainWindowHandle` from Get-Process cannot separate
       -File enum-top-level-windows.ps1 -RootPid 12345
 
 Output (single JSON object, UTF-8):
-  { schemaVersion, generatedAt, rootPid, powershell, processes: [...], windows: [...] }
+  { schemaVersion, generatedAt, rootPid, powershell, depthLimit, treeTruncated,
+    windowCount, processes: [...], windows: [...] }
+
+`windowCount` is how many top-level windows this window station and desktop have
+at all, before any filtering: zero means the caller is looking at the wrong
+station or desktop, not at an application without a window. `treeTruncated` says
+the process walk stopped at `-Depth`, so processes below that bound were never
+enumerated.
 
 Each window carries hwnd, owning pid, process name, class name, title, the
 IsWindowVisible bit, the screen rect, the owner window (GW_OWNER) and two
@@ -95,7 +102,7 @@ public static class T188Native {
 
     public static List<T188Window> Enumerate() {
         List<T188Window> found = new List<T188Window>();
-        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+        bool enumerated = EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
             T188Window item = new T188Window();
             item.Handle = hWnd.ToInt64();
             uint pid;
@@ -133,6 +140,10 @@ public static class T188Native {
             found.Add(item);
             return true;
         }, IntPtr.Zero);
+        if (!enumerated) {
+            int error = Marshal.GetLastWin32Error();
+            throw new System.ComponentModel.Win32Exception(error, "EnumWindows failed");
+        }
         return found;
     }
 }
@@ -144,7 +155,8 @@ $byPid = @{}
 foreach ($p in $all) { $byPid[[int]$p.ProcessId] = $p }
 
 # Root + descendants (breadth first, bounded by -Depth).
-$selected = [ordered]@{}
+# Integer PIDs must be keys, not OrderedDictionary positional indexes.
+$selected = @{}
 $frontier = @([int]$RootPid)
 $selected[[int]$RootPid] = 0
 for ($level = 1; $level -le $Depth; $level++) {
@@ -200,11 +212,18 @@ foreach ($w in [T188Native]::Enumerate()) {
   }
 }
 
+# The deepest selected process is the boundary of the walk: anything below it was
+# never looked at, so the caller must not read "no window" as "no process".
+$treeTruncated = @($selected.Values | Where-Object { [int]$_ -ge [int]$Depth }).Count -gt 0
+
 $payload = [ordered]@{
-  schemaVersion = 2
+  schemaVersion = 3
   generatedAt   = (Get-Date).ToUniversalTime().ToString('o')
   rootPid       = [int]$RootPid
   powershell    = [string]$PSVersionTable.PSVersion
+  depthLimit    = [int]$Depth
+  treeTruncated = [bool]$treeTruncated
+  windowCount   = [int]$windows.Count
   processes     = $processes
   windows       = $windows
 }

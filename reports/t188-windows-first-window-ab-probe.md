@@ -66,9 +66,9 @@
 
 ## 3. 探针与「单变量」的机器可查证明
 
-交付三个文件（全部新增，不改任何产品代码）：
+下表保留 t188 初版交付信息；当前源码、哈希与逐轮验证以 `reports/t194-probe-review-results.md` 为准。本轮仍只修改报告目录内的探针、测试与说明，不改产品代码。
 
-| 文件 | 行数 | 作用 |
+| 文件 | t188 初版行数 | 作用 |
 | --- | --- | --- |
 | `reports/t188-evidence/first-window-ab.mjs` | 700 | 编排器：复刻 `launcher.js:104-109` 的 spawn，两个臂只差 `windowsHide`；三管道全排空；轮询枚举；记录退出码与脱敏 stderr |
 | `reports/t188-evidence/enum-top-level-windows.ps1` | 186 | Win32 枚举器：`EnumWindows`（**含隐藏窗口**）+ `GetWindowThreadProcessId` / `IsWindowVisible` / `GetClassName` / `GetWindowText` / `GetWindowRect` / `GetWindow(GW_OWNER)`，并用 `Win32_Process` 建 RootPid 的后代树 |
@@ -81,12 +81,12 @@
 - CLI 在真正 spawn 之前再验一次：不满足就 `refusing to run: the two arms differ in more than windowsHide` 并 `exit 2`。
 - 自检里还有一条反向用例：只把环境改一个值，`optionsDifferOnlyInWindowsHide` 必须返回 `false`。
 
-判读所需的分类规则（t190 起的 `classifyWindows` / `mainWindowVerdict`）：
+当前判读规则（t194 的 `classifyWindows` / `mainWindowVerdict`；§10 保留 t190 历史）：
 
-- **Qt 主窗（唯一判据，三条同时成立）**：类名**恰好**匹配 `^Qt\d*QWindowIcon$`（锚定，`Qt652QWindowIconExtra` 不算）；`ownerPid === 0`（顶层窗口没有 GW_OWNER）；窗口属于**被探测进程树内**的进程（枚举器只返回 root 与后代，故树内进程含 node 子进程、内核、Qt GUI 进程）。每条记录带 `role` 与 `reason`（`main-class`）。
-- **Qt 辅助窗**：其余以 `Qt…QWindow` 开头的类（tooltip、`ToolSaveBits`、`PopupSaveBits`、`Drag`、普通 popup）以及 `Intermediate D3D Window`、`MSCTFIME UI`、`IME`；reason 为 `helper-class`，主窗类但 `ownerPid !== 0` 的记 `owned-window`。
-- **控制台窗**：`ConsoleWindowClass` / `PseudoConsoleWindow` / `CASCADIA_HOSTING_WINDOW_CLASS`（reason `console-class`）。
-- **未分类（`unclassified`）**：进程树外的窗口（含「看起来像 Qt」的异进程窗口，reason `foreign-process`）与类名未知的树内窗口（reason `unknown-class`）。**不再有任何兜底把未知窗口提升为主窗，也不再把它记成控制台。**
+- **Qt 主窗（唯一判据，三条同时成立）**：类名**恰好**匹配 `^Qt\d*QWindowIcon$`（锚定，`Qt652QWindowIconExtra` 不算）；`ownerHandle` 经整数归一化后严格等于 `'0'`（`GetWindow(GW_OWNER)` 返回空句柄，不能用 `ownerPid === 0` 替代）；窗口 PID **严格等于本次直接 spawn 的 `child.pid`**。本探针的 `--exe` 应直接指向 Qt 程序，不靠进程名、树深或后代关系推定主窗身份。每条记录带 `role` 与 `reason`（`main-class`），并保存归一化的 `ownerHandle`。
+- **Qt 辅助窗**：其余以 `Qt…QWindow` 开头的类（tooltip、`ToolSaveBits`、`PopupSaveBits`、`Drag`、普通 popup）以及 `Intermediate D3D Window`、`MSCTFIME UI`、`IME`；reason 为 `helper-class`，主窗类但 `ownerHandle` 非零的记 `owned-window`。
+- **控制台窗**：`ConsoleWindowClass` / `PseudoConsoleWindow` / `CASCADIA_HOSTING_WINDOW_CLASS`（reason `console-class`）。该组来自整站枚举，不能仅凭出现时刻归属于本次 Qt 子进程。
+- **未分类（`unclassified`）**：进程树外的窗口记 `foreign-process`；主窗类但 owner 缺失或无效的记 `owner-unknown`；主窗类、无 owner、但属于其他树内 PID 的记 `unresolved-identity`，包括直接子进程和同名后代；类名未知的树内窗口记 `unknown-class`。后两类身份或 owner 无法确认的候选会使主窗判读为 `uncertain`，不提升为主窗。
 - **可见性从不作为过滤条件**：`visible:false` 的窗口照样记录——「窗口建了但没显示」正是候选 A 的预测。
 - **响应性与可见性正交**：每个窗口另记 `responsiveness = { hung, responsive, painting: 'unknown' }`（`IsHungAppWindow` + `WM_NULL` 往返，500 ms，`SMTO_ABORTIFHUNG`）。`painting` **恒为 `unknown`**：探针不做截屏比对，因此**不得**用 `responsive:true` 声称「已绘制」，也不得用 `hung:true` 推断「未绘制」——它只说明 GUI 线程是否在泵消息（t93-1 那种阻塞会让它变成 `false`）。
 
@@ -98,15 +98,16 @@
 
 | A/B 结果（按 `mainWindow.state` 读） | 读法 |
 | --- | --- |
-| 两臂 `mainWindow.state` 都是 `visible` | 判据已收紧为「恰好一个 `^Qt\d*QWindowIcon$` ∧ `ownerPid===0` ∧ 树内进程」的窗口且它 `visible:true`，因此可以读作 `windowsHide` 与「首窗不显示」**无关**；现场症状另有原因（回到日志/装配路径） |
-| `true` 臂 `hidden`，`false` 臂 `visible` | 支持**候选 A**：隐藏启动压掉了首次显示（A2 的 STARTUPINFO 接管） |
-| 两臂都 `hidden` | 支持**候选 A** 的更宽形式：窗口被创建、从未显示，与 `windowsHide` 无强相关 |
-| 两臂都 `absent`（子进程却活着） | 支持**候选 B**：主窗根本没创建；此时看该臂 `stderr.lines`，并核对 `unclassified` 里是否有被排除的候选 |
-| 任一臂 `uncertain` | **不得下结论**：多于一个窗口满足主窗判据，探针不替人挑一个；先按 `candidates[].pid/processName/rect` 人工确认哪一个是应用主窗（多屏、残留进程、旧实例都会造成这种局面） |
-| `unclassified` 里有 `^Qt\d*QWindowIcon$` 但 `foreign-process` | 该 Qt 窗口不属于本次探测的进程树：可能是残留实例或另一个 DSH；先清场再复跑，不要当成本次结果 |
+| 两臂 `mainWindow.state` 都是 `visible` | 两臂均在完整采样中找到唯一的本次启动 PID、精确 Qt 主窗类、无 owner 且可见的窗口；本轮未重现隐藏差异，单次结果不足以排除现场偶发问题 |
+| `true` 臂 `hidden`，`false` 臂 `visible` | 支持**候选 A**：本轮两臂的主窗可见性存在差异；仍需复跑，不能单凭此结果确认 STARTUPINFO 机制 |
+| 两臂都 `hidden` | 采样时观察到主窗存在但隐藏，未观察到两臂差异；不能推断两次采样之间从未显示 |
+| 两臂都 `absent`（子进程却活着） | 完整有效的观察期内未捕获符合判据的主窗，支持继续排查**候选 B**；结合 `stderr.lines`、`unclassified` 和采样间隔，不能推断主窗从未创建 |
+| 任一臂 `uncertain` | **不得下结论**：可能有多个候选、owner 不明、其他树内 PID 的未确定候选、整站零窗口，或树被截断且未找到主窗；按 `mainWindow.reason` 与候选记录继续核实 |
+| 任一臂 `samplesTruncated === true` 或 `enumerator.available === false` | 采样不完整或枚举失败；该臂 `summary.mainWindowLastState` 为 `null`，不得沿用中断前结论。`--require-enumerator` 返回 exit 3 |
+| `unclassified` 里有 `^Qt\d*QWindowIcon$` 但 `foreign-process` | 该 Qt 窗口不属于本次探测的进程树，不能当成本次结果；不要据此终止其他现存进程 |
 | 可见但 `responsiveness.hung === true` | 窗口存在且可见、GUI 线程不泵消息：属「窗口在但不响应」的第三态，**不等于**「已绘制」，也不等于「未绘制」；记录为独立事实，不得写进主窗判读 |
-| `false` 臂出现控制台窗、`true` 臂没有 | 证实 §2.1 的子系统推论成立（说明探针确实改变了那一个变量），但**本身不解释** Qt 主窗 |
-| 两臂 `stderr` 都为空且 `mainWindow.state === 'absent'` | 证据不足；先确认枚举器可用（`enumerator.available`），不要当结论 |
+| `false` 臂出现控制台窗、`true` 臂没有 | 记录整站控制台窗差异；未建立与子进程的归属关系前，不能用它证实子系统推论或解释 Qt 主窗 |
+| 两臂 `stderr` 都为空且 `mainWindow.state === 'absent'` | stderr 为空不能增强窗口结论；先确认两臂枚举有效、观察期完整，再按 `absent` 的有限含义判读 |
 
 ---
 
@@ -130,13 +131,13 @@ node reports\t188-evidence\first-window-ab.mjs ^
 
 1. **三个 Qt 环境变量要自己给**。交付路径上它们是**启动器桩**设的（`installer/windows/launcher.nsi:57-59`），探针直接 spawn exe、绕过了桩，所以必须补上，否则「没有窗口」可能只是找不到平台插件。
 2. **不要用 `start` 之外的可见控制台去对比「控制台窗」**。探针自己是控制台程序，子进程会**继承**它的控制台，`false` 臂就不会新开窗（见 §2.1 推论 2）。想看到「新开控制台窗」这一情形，要从**没有控制台**的上下文启动探针（例如计划任务或 `start "" /b`）。这一条属于语义边界，不是缺陷。
-3. `--require-enumerator` 让探针在枚举器不可用时**以 exit 3 失败**，而不是产出一份「什么都没看到」的假记录。
+3. `--require-enumerator` 要求两臂都获得有效、未中断的枚举；任一臂不可用或中途失败都**以 exit 3 失败**。保存报告后仍应检查 `samplesTruncated`、`enumerator.available` 与 `mainWindow.reason`。
 
 其它常用参数：`--hold-ms`（观察时长，默认 8000）、`--interval-ms`（采样周期，默认 250）、`--grace-ms`（关 stdin 后等退出的时间）、`--arg`/`--args`（普通 argv，默认空，与交付一致）、`--omit-arm`（多跑一个「不写 `windowsHide` 键」的第三臂）、`--plan`（只打印两臂的 spawn 形状、**不启动任何进程**）。
 
 ---
 
-## 6. 本机实际跑过的核查（Linux，全部有输出）
+## 6. t188 历史核查（Linux，以下计数不代表当前源码）
 
 记录文件：`reports/t188-evidence/first-window-ab.selfcheck.log.txt`
 
@@ -157,7 +158,7 @@ PowerShell 枚举器的核查程度必须说清楚：本机没有 `pwsh`，所�
 ## 7. 局限（写清楚，避免被当成「已排除」）
 
 1. **没有 Windows 实机执行**：`SW_HIDE` 相关的一切仍是未验证状态；本报告只把候选 A 拆成了可检验的子命题。
-2. **枚举按进程归属过滤**：控制台窗属于 `conhost.exe`，探针靠「conhost/OpenConsole/Windows Terminal 进程」把它拉进来；若某版本 Windows 用别的主机进程承载控制台，会漏记（漏记表现为「console 窗没看到」，**不会被误报成 Qt 窗**）。
+2. **窗口枚举覆盖当前整站与桌面**：Qt 主窗按本次直接启动的 PID 严格绑定；控制台按类名分组，但未建立其与子进程的归属关系。未知控制台类可能漏记，整站已有的控制台也可能被记录；两者都不能直接解释 Qt 主窗。
 3. **采样是轮询**（默认 250 ms）：比它更短命的窗口可能完全错过；首次可见时刻的精度等于采样周期。
 4. **Qt 的 stderr 是否落盘取决于内核是否注入 logger**（t187 §2.2 已记）：探针自己**直接**接管道，绕开了这一层不确定性，但这意味着**探针看到的 stderr 比交付路径上更多**，两者不可直接等同。
 5. **单次运行**：一次 A/B 只说明这一次。若现场是偶发（4 个残留进程提示可能重复启动），需要多跑几次并对比 `firstSeen` 的抖动。
@@ -165,7 +166,7 @@ PowerShell 枚举器的核查程度必须说清楚：本机没有 `pwsh`，所�
 
 ---
 
-## 8. 证据清单
+## 8. t188 历史证据清单（当前哈希见 t194 验证记录）
 
 | 对象 | 标识 |
 | --- | --- |
@@ -179,7 +180,7 @@ PowerShell 枚举器的核查程度必须说清楚：本机没有 `pwsh`，所�
 
 ---
 
-## 9. 本任务明确没有做的事
+## 9. t188 初版任务范围记录
 
 - 没有在 Windows 上执行任何一步，没有声称任何 Windows 结果。
 - 没有启动、安装、卸载任何真实插件，没有启动任何服务，没有触碰用户数据目录。
@@ -188,7 +189,7 @@ PowerShell 枚举器的核查程度必须说清楚：本机没有 `pwsh`，所�
 
 ---
 
-## 10. t190 更正：主窗身份、未分类与响应性
+## 10. t190 历史更正：主窗身份、未分类与响应性
 
 t189 审计（`reports/t189-windows-hide-semantics-audit.md` §3）指出本探针会把辅助窗当主窗、把未知窗口记成控制台、且没有任何「窗口在但不响应」的信号。本节记录据此做的修改与验证。**本机仍无 Windows，因此本节不产生任何 Windows 结论。**
 
@@ -251,3 +252,32 @@ flock -w 900 /data/qt-phase3/logs/verify.lock \
 - **`uncertain` 的处置仍是人工**：探针只报告候选与原因，不排序、不挑选。
 - **未验证 Qt 6.7.3 之外版本的类名**：`^Qt\d*QWindowIcon$` 假定主窗类名恒为 `Qt<major>QWindowIcon`；若某版本改了后缀，表现为 `absent` + `unclassified/unknown-class`（不会误报成可见主窗），届时按记录调整判据。
 - **多屏/多进程场景**：同一 Qt 进程可能有多个 `QWindowIcon` 顶层窗（如启动画面 + 主窗），会被判 `uncertain`；这是刻意的保守选择。
+
+
+---
+
+## 11. t194 当前修订与验证边界
+
+- 主窗身份限定为 `child.pid`，不再按进程名、直接子进程或后代身份放宽。`ownerHandle` 按整数归一化并写入窗口记录；缺失或无效的 owner 只能产生不确定候选。
+- schema 3 快照须具有匹配的 root/depth、进程与窗口数组、一致的窗口总数，以及窗口 PID、可见性和非空类名。无效快照记 `invalid-snapshot`，不据此报告主窗不存在。
+- 成功采样明确记 `enumerator.available:true`；中途失败保留历史样本，同时置 `samplesTruncated:true`，清空原始记录与汇总中的最终主窗状态。任一臂失败都会使 `--require-enumerator` 返回 3。
+- PowerShell 的 PID 集合改用普通 Hashtable，避免 OrderedDictionary 将整数 PID 当成位置下标；C# 检查 `EnumWindows` 返回值，失败即抛出带 Win32 错误码的异常，不输出空或部分成功快照。
+- 新增 `reports/t188-evidence/first-window-ab.review.selfcheck.mjs`：JS 行为用例替换外部 PowerShell 边界，实际运行 CLI、采样与 JSON 写入；原生路径另有明确标记的源码守卫。**源码守卫不等于 PowerShell 解析、C# 编译或 Win32 实测。**
+
+本机没有 PowerShell/Windows；本轮未验证真实桌面、Qt 首窗显示或 STARTUPINFO 因果机制。各轮红灯、绿灯、源码哈希、资源硬限制和未运行项目见 `reports/t194-probe-review-results.md`，不得将历史 12/23 项或中途 38 项结果套用到最终源码。
+
+## 12. t195 手动 Windows 原生验收工作流
+
+根目录的 [Windows native first-window probe](../.github/workflows/windows-native-probe.yml) 仅接受 `workflow_dispatch`。工作流进入 GitHub 默认分支后，可在 Actions 中打开该名称，选择包含本次改动的分支并执行 Run workflow；本次本地开发未提交、推送或触发远端运行。
+
+原锁定构建的 GitHub artifact 已不可取得，因此采用用户确认的固定源码重建：读取现有 [Qt 锁文件](../dsh-desktop/scripts/qt-artifacts.lock.json) 中的 repository/full commit，checkout 后再次核对 HEAD；在 Windows Server 2022 上使用 Qt 6.7.3、Node 22.19.0、VS2022 x64 Release 构建原生 Qt target，关闭可选 WebEngine，构建并发为 2。锁文件保持原值。**这验证新构建的锁定源码，不是原候选 ZIP 或安装包验收。**
+
+部署步骤使用 `windeployqt --qmldir`，检查 Qt DLL、`qwindows.dll` 和 Quick/Controls/Layouts QML 目录。运行设置为真实 `windows` 平台和 software Quick backend，清除自测退出变量；随后以两臂相同 exe、argv、cwd、env、stdio 和观察参数执行原生 PowerShell/Win32 采样，仅 `windowsHide` 不同。每臂观察 8 秒、间隔 250 毫秒、退出宽限 2 秒；job 上限 45 分钟，原生构建步骤上限 20 分钟、采样步骤上限 3 分钟。
+
+[验收辅助程序](t188-evidence/windows-native-acceptance.mjs) 检查两个 schema 3 枚举结果及采样完整性，缺失/部分枚举、无本次记录、异常子进程、过早退出或 A/B 设置不一致都会使 job 失败。正常观察后的强制清理可产生非零退出码，不据此单独判失败；没有确认退出码仍失败。原始记录每次保存在新的 runner 临时子目录，不复用旧记录。
+
+通过只代表锁定源码在该 runner 上完成了两臂原生采样。`hidden`、`absent`、`uncertain` 和 `multiple` 均作为诊断状态保留，不以可见性作为门禁；它们不证明绘制、用户桌面行为、原安装包可用性，也不能排除间歇性首窗问题。
+
+上传仅包含固定安全目录的 `summary.json` 与 `acceptance.log` 两个文件，保留 3 天。摘要只投影校验后的 SHA、计数、时间、布尔值及固定枚举；窗口标题、路径、argv、环境、进程详情和原始 stdout/stderr 不上传。依赖安装或构建提前失败时，保留固定失败摘要；原始诊断仅留在该次 runner 临时目录。资源限制、全部本地测试轮次、独立审查及未运行项记录在 [t195 验证报告](t195-windows-native-ci-results.md)。
+
+本机 Linux 回归、CLI 外部边界模拟及静态检查均不能代替首次 Windows Actions 运行；本地没有 PowerShell/Qt 编译环境，也未运行产品全量测试。工作流在 GitHub 上首次执行后的结果仍须按以上边界人工判读。
