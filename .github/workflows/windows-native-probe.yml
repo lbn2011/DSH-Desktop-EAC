@@ -30,12 +30,7 @@ jobs:
       QT_QPA_PLATFORM: windows
       QT_QUICK_BACKEND: software
     steps:
-      - name: Checkout probe and source lock
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      # These fixed files remain useful when Qt setup, build or deployment fails.
+      # Initialize before checkout so even fetch/checkout failures have safe evidence.
       # Raw native records are never placed in this directory.
       - name: Initialize safe failure evidence
         run: |
@@ -51,6 +46,28 @@ jobs:
           } | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $safe 'summary.json')
           @('evidence=source-rebuild', 'acceptance=failed', 'reason=native-stage-not-completed', 'arms=0') |
             Set-Content -Encoding utf8 (Join-Path $safe 'acceptance.log')
+
+      # This public-fork checkout intentionally performs no submodule traversal.
+      # actions/checkout auth cleanup enumerates every gitlink, including the
+      # historical .research gitlink that has no .gitmodules mapping.
+      - name: Checkout probe and source lock
+        env:
+          PROBE_REPOSITORY: ${{ github.repository }}
+          PROBE_COMMIT: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PROBE_REPOSITORY -cne 'lbn2011/DSH-Desktop-EAC') { throw 'probe-repository-mismatch' }
+          if ($env:PROBE_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'probe-commit-invalid' }
+          $remote = 'https://github.com/' + $env:PROBE_REPOSITORY + '.git'
+          git init .
+          if ($LASTEXITCODE -ne 0) { throw 'probe-checkout-init-failed' }
+          git -c gc.auto=0 -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 $remote $env:PROBE_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'probe-checkout-fetch-failed' }
+          git -c submodule.recurse=false -c advice.detachedHead=false checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'probe-checkout-failed' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:PROBE_COMMIT) { throw 'probe-checkout-mismatch' }
 
       - name: Set up Node
         uses: actions/setup-node@v4
