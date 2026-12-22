@@ -6,9 +6,11 @@ system and the existing DSH slot surfaces intact: the TypeScript side is a
 regular Cordis plugin, the C++ side is a thin Qt host, and the two talk through
 an N-API bridge (`dsh-qt-napi`) pumped by a 10 ms libuv timer.
 
-> **Status: phase 1a (skeleton).** This commit only establishes the package
-> layout, the TypeScript/CMake configuration and the CI template. The Cordis
-> renderer service, the N-API loader and the QML views land in phases 1b–1c.
+> **Historical EAC source snapshot.** The independent application repository is
+> now at the workspace's [dsh-qt-app entry](<../../dsh-qt-app/>); maintain development
+> documents through its [documentation index](<../../dsh-qt-app/docs/README.md>).
+> This embedded source snapshot keeps its original baseline. Its former document
+> paths are compatibility links to the canonical application documents.
 
 Design references:
 

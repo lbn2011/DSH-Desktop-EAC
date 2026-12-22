@@ -1,0 +1,1 @@
+../../../dsh-qt-app/docs/PHASE-3-PLUGIN-SDK.md
